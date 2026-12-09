@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import logging
+import html
+import time
+from datetime import timedelta
+from datetime import date
+from io import BytesIO
+from typing import Any
+
+import requests
+
+from prime.storage import Storage
+from prime.telegram_charts import factor_waterfall_png, revenue_trend_png
+
+logger = logging.getLogger(__name__)
+
+
+def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: str = "") -> str:
+    metrics = payload.get("metrics", {})
+    external = payload.get("external", {})
+    event_date = date.fromisoformat(payload["event_date"]) if payload.get("event_date") else None
+    quality_issue = payload.get("status") != "ok"
+    lines = [
+        "📊 <b>ПРАЙМ · дневной отчёт</b>",
+        f"🗓 События: <b>{event_date:%d.%m.%Y} МСК</b>" if event_date else "🗓 События: <b>дата не указана</b>",
+        f"🧾 Отчёт: {report_date:%d.%m.%Y}",
+    ]
+    if quality_issue:
+        lines.extend(["", "⚠️ <b>Проверка данных не пройдена</b>", "Значения могут быть неполными; бизнес-предупреждения по этому дню не формировались."])
+    lines.extend([
+        "", "💰 <b>Выручка и платежи</b>",
+        f"• Выручка: <b>{_money(metrics.get('revenue'))}</b>",
+        f"• Успешные платежи: {_integer(metrics.get('successful_payments'))}",
+        f"• Средний платёж: {_money(metrics.get('average_payment'))}",
+        "", "👥 <b>Подписки</b>",
+        f"• Активные: {_integer(metrics.get('active_subscriptions'))}",
+        f"• Новые: {_integer(metrics.get('new_subscriptions'))} · отмены: {_integer(metrics.get('cancellations'))}",
+        "", "📆 <b>За последние 7 дней</b>",
+        f"• Выручка: <b>{_money(metrics.get('revenue_7d'))}</b> ({_signed_money(metrics.get('revenue_change_7d'))} к предыдущим 7 дням)",
+        f"• Отмены: {_integer(metrics.get('cancellations_7d'))}",
+        f"• Сессии: {_integer(metrics.get('sessions_7d'))} · обращения в поддержку: {_integer(metrics.get('support_tickets_7d'))}",
+    ])
+    if external.get("available"):
+        lines.extend(["", f"💱 USD/RUB на {html.escape(str(external.get('actual_date', '—')))}: {_number(external.get('usd_rub'), 2)}"])
+    if dashboard_url:
+        safe_url = html.escape(dashboard_url, quote=True)
+        lines.extend(["", f"🔗 <a href=\"{safe_url}\">Открыть дашборд</a>"])
+    if payload.get("factor", {}).get("reliable", True):
+        lines.extend(["", "🧩 Ниже — графики выручки и факторов её изменения."])
+    else:
+        lines.extend(["", "⚠️ Факторный анализ не рассчитан: недостаточно надёжных данных."])
+    return "\n".join(lines)[:4000]
+
+
+def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "") -> str:
+    event_day = date.fromisoformat(report_date) - timedelta(days=1)
+    rule_key = alert.get("rule_key")
+    title = {
+        "revenue_deviation": "Изменилась выручка",
+        "cancellation_surge": "Выросло число отмен",
+        "failed_payment_rate": "Выросла доля неуспешных платежей",
+    }.get(rule_key, alert.get("title", "Изменение показателя"))
+    metric = alert.get("metric")
+    is_rate = metric == "failed_payment_rate"
+    is_money = metric == "revenue"
+    render_value = _rate if is_rate else _money if is_money else _count
+    value = render_value(alert.get("value"))
+    baseline = render_value(alert.get("baseline_median"))
+    difference = _signed_rate(alert.get("difference")) if is_rate else _signed_money(alert.get("difference")) if is_money else _signed_count(alert.get("difference"))
+    threshold = _rate(alert.get("threshold")) if is_rate else _money(alert.get("threshold")) if is_money else _count(alert.get("threshold"))
+    baseline_count = alert.get("baseline_count")
+    baseline_label = f"медиана {baseline} за {baseline_count} предыдущих таких же дней недели" if baseline_count else f"медиана {baseline} за предыдущие такие же дни недели"
+    lines = [
+        f"⚠️ <b>ПРАЙМ · {html.escape(str(title))}</b>",
+        f"🗓 События: <b>{event_day:%d.%m.%Y} МСК</b> · отчёт: {date.fromisoformat(report_date):%d.%m.%Y}",
+        "", f"Сейчас: <b>{value}</b>", f"Обычно: {baseline_label}",
+        f"Отклонение: <b>{difference}</b> · порог: {threshold}",
+    ]
+    details = str(alert.get("details", ""))
+    if "канал partner_telecom:" in details:
+        channel = details.split("канал partner_telecom:", 1)[1].split(" отмен", 1)[0].strip()
+        lines.append(f"Канал partner_telecom: {channel} отмен")
+    lines.extend(["", "Проверьте этот день и сопоставьте изменение с событиями продукта."])
+    if dashboard_url:
+        lines.append(f"🔗 <a href=\"{html.escape(dashboard_url, quote=True)}\">Открыть дашборд</a>")
+    return "\n".join(lines)[:4000]
+
+
+def _money(value: Any) -> str:
+    return "н/д" if value is None else f"{float(value):,.0f} ₽".replace(",", " ")
+
+
+def _signed_money(value: Any) -> str:
+    return "н/д" if value is None else f"{float(value):+,.0f} ₽".replace(",", " ")
+
+
+def _integer(value: Any) -> str:
+    return "н/д" if value is None else f"{int(value):,}".replace(",", " ")
+
+
+def _count(value: Any) -> str:
+    if value is None:
+        return "н/д"
+    number = float(value)
+    return _integer(number) if number.is_integer() else _number(number, 1)
+
+
+def _signed_integer(value: Any) -> str:
+    return "н/д" if value is None else f"{int(value):+,}".replace(",", " ")
+
+
+def _signed_count(value: Any) -> str:
+    if value is None:
+        return "н/д"
+    number = float(value)
+    return _signed_integer(number) if number.is_integer() else f"{number:+,.1f}".replace(",", " ")
+
+
+def _number(value: Any, decimals: int = 2) -> str:
+    return "н/д" if value is None else f"{float(value):,.{decimals}f}".replace(",", " ")
+
+
+def _rate(value: Any) -> str:
+    return "н/д" if value is None else f"{float(value) * 100:.2f}%"
+
+
+def _signed_rate(value: Any) -> str:
+    return "н/д" if value is None else f"{float(value) * 100:+.2f} п.п."
+
+
+class TelegramClient:
+    RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+    def __init__(self, token: str, chat_id: str, timeout_seconds: float = 10, retries: int = 3):
+        self.token = token
+        self.chat_id = chat_id
+        self.timeout_seconds = timeout_seconds
+        self.retries = max(1, retries)
+
+    def _post(self, method: str, *, text: str | None = None, image: bytes | None = None) -> None:
+        url = f"https://api.telegram.org/bot{self.token}/{method}"
+        last_error: Exception | None = None
+        for attempt in range(1, self.retries + 1):
+            try:
+                kwargs: dict[str, Any] = {"timeout": self.timeout_seconds}
+                if image is None:
+                    kwargs["json"] = {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"}
+                else:
+                    kwargs["data"] = {"chat_id": self.chat_id, "caption": text or "", "parse_mode": "HTML"}
+                    kwargs["files"] = {"photo": ("prime-chart.png", BytesIO(image), "image/png")}
+                response = requests.post(url, **kwargs)
+                if response.status_code in self.RETRYABLE_STATUS_CODES:
+                    if attempt < self.retries:
+                        retry_after = 0
+                        try:
+                            retry_after = int(response.json().get("parameters", {}).get("retry_after", 0))
+                        except (TypeError, ValueError, AttributeError):
+                            pass
+                        delay = retry_after or min(2 ** (attempt - 1), 4)
+                        logger.warning(
+                            "Временный ответ Telegram API (%d), повтор %d/%d через %d с",
+                            response.status_code, attempt, self.retries, delay,
+                        )
+                        time.sleep(delay)
+                        continue
+                response.raise_for_status()
+                body = response.json()
+                if not body.get("ok"):
+                    raise RuntimeError("Telegram API returned ok=false")
+                return
+            except requests.RequestException as exc:
+                last_error = exc
+                status_code = exc.response.status_code if exc.response is not None else None
+                retryable = status_code is None or status_code in self.RETRYABLE_STATUS_CODES
+                if retryable and attempt < self.retries:
+                    delay = min(2 ** (attempt - 1), 4)
+                    logger.warning(
+                        "Временная ошибка Telegram API (%s), повтор %d/%d через %d с",
+                        type(exc).__name__, attempt, self.retries, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                break
+            except Exception as exc:
+                last_error = exc
+                break
+        logger.error("Ошибка Telegram API после %d попыток: %s", self.retries, type(last_error).__name__ if last_error else "UnknownError")
+        raise RuntimeError(f"Telegram {method} failed ({type(last_error).__name__ if last_error else 'UnknownError'})") from None
+
+    def send(self, text: str) -> None:
+        self._post("sendMessage", text=text)
+
+    def send_photo(self, image: bytes, caption: str) -> None:
+        self._post("sendPhoto", text=caption, image=image)
+
+
+def flush_outbox(
+    storage: Storage, token: str, chat_id: str, timeout_seconds: float = 10,
+    dashboard_url: str = "", retries: int = 3,
+) -> int:
+    if not token or not chat_id:
+        logger.info("Telegram не настроен; сообщения остаются в локальной очереди")
+        return 0
+    client = TelegramClient(token, chat_id, timeout_seconds, retries)
+    sent = 0
+    for message in storage.pending_messages():
+        try:
+            if message["kind"] == "summary":
+                report = storage.get_report(date.fromisoformat(message["report_date"]))
+                if report is None:
+                    logger.error("В очереди Telegram нет сохранённого отчёта: %s", message["report_date"])
+                    continue
+                formatted = format_summary(
+                    date.fromisoformat(message["report_date"]), report, dashboard_url
+                )
+            else:
+                report = storage.get_report(date.fromisoformat(message["report_date"]))
+                if report is None:
+                    continue
+                alert = message["body"]
+                formatted = format_alert(alert, message["report_date"], dashboard_url)
+            client.send(formatted)
+            if message["kind"] == "summary":
+                event_day = date.fromisoformat(report["event_date"])
+                client.send_photo(
+                    revenue_trend_png(storage, event_day),
+                    f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}",
+                )
+                factor = report.get("factor", {})
+                if factor.get("reliable") and factor.get("components"):
+                    client.send_photo(
+                        factor_waterfall_png(factor),
+                        f"🧩 <b>Почему изменилась выручка</b> · сравнение двух недель до {event_day:%d.%m.%Y}. "
+                        "Вклады трёх факторов показаны на диаграмме; зелёный — рост, красный — снижение.",
+                    )
+            storage.mark_message_sent(message["message_key"])
+            sent += 1
+        except RuntimeError as exc:
+            storage.mark_message_error(message["message_key"], type(exc).__name__)
+            break
+    return sent
+
+
+def send_failure_notice(
+    token: str, chat_id: str, report_date: date | None, error: Exception,
+    timeout_seconds: float = 10, retries: int = 3,
+) -> None:
+    if not token or not chat_id:
+        return
+    label = report_date.isoformat() if report_date else "не определена"
+    message = (
+        "🚨 <b>ПРАЙМ · не удалось сформировать отчёт</b>\n"
+        f"🗓 Дата отчёта: <b>{html.escape(label)}</b>\n"
+        f"Причина: <code>{html.escape(type(error).__name__)}</code>\n\n"
+        "Проверьте журнал запуска и доступность источников данных."
+    )
+    try:
+        TelegramClient(token, chat_id, timeout_seconds, retries).send(message)
+    except RuntimeError:
+        logger.error("Не удалось отправить уведомление о сбое в Telegram")
