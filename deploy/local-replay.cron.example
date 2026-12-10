@@ -1,0 +1,3 @@
+# Обязательная локальная автоматизация. Замените пути на вывод `which uv`
+# и абсолютный путь до проекта. Время указывается в локальном часовом поясе.
+0 9 * * * cd /ABSOLUTE/PATH/prime-monitor && /ABSOLUTE/PATH/uv run --locked prime replay >> logs/cron.log 2>&1
