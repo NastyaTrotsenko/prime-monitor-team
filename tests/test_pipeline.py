@@ -1,0 +1,57 @@
+from datetime import date, timedelta
+
+import pandas as pd
+
+from prime.config import Settings
+from prime.pipeline import process_report
+from prime.sql_source import QUERY_CONTRACTS
+from prime.storage import Storage
+
+
+def test_cached_report_runs_without_database_or_http(tmp_path):
+    report_date = date(2026, 8, 24)
+    event_date = report_date - timedelta(days=1)
+    start_date = event_date - timedelta(days=28)
+    batches = {name: [] for name in QUERY_CONTRACTS}
+    for offset in range(29):
+        day = start_date + timedelta(days=offset)
+        batches["payments"].append({
+            "day": day, "revenue": 70_000, "successful_payments": 250,
+            "failed_payments": 10, "paid_subscriptions": 240,
+            "nonpositive_amounts": 0, "duplicate_charges": 0,
+            "revenue_reconciliation_delta": 0,
+        })
+        batches["subscriptions"].append({
+            "day": day, "active_subscriptions": 10_000, "new_subscriptions": 50,
+            "cancellations": 250, "partner_telecom_cancellations": 20,
+            "cancellations_by_channel": {"partner_telecom": 20, "organic": 230},
+        })
+        batches["transactions"].append({"day": day, "transactions": 260, "invalid_transactions": 0})
+        batches["sessions"].append({"day": day, "sessions": 5_000, "invalid_sessions": 0})
+        batches["support"].append({"day": day, "support_tickets": 60})
+
+    settings = Settings(
+        database_url="", telegram_token="", telegram_chat_id="", dashboard_url="",
+        local_db_path=tmp_path / "data" / "monitor.sqlite",
+        sql_queries_dir=tmp_path / "queries", log_dir=tmp_path / "logs",
+        report_dir=tmp_path / "reports", timezone="Europe/Moscow",
+        replay_start_date=date(2026, 8, 5), replay_end_date=date(2026, 8, 31),
+        volume_drop_ratio=0.5, anomaly_mad_multiplier=6.0,
+        anomaly_min_relative_change=0.5, failed_rate_min_absolute_change=0.03,
+        alert_close_after_days=2, http_timeout_seconds=10.0, http_retries=3,
+    )
+    storage = Storage(settings.local_db_path)
+    storage.save_sources({name: pd.DataFrame(rows) for name, rows in batches.items()})
+
+    report = process_report(
+        settings, report_date, send_telegram=False, queue_notifications=False, offline=True
+    )
+
+    assert report["event_date"] == event_date.isoformat()
+    assert report["status"] == "ok"
+    assert report["external"]["available"] is False
+    assert storage.get_report(report_date)["metrics"]["revenue"] == 70_000
+    assert (settings.report_dir / f"report_{report_date.isoformat()}.json").exists()
+    assert storage.pending_messages() == []
+    with storage.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 0
