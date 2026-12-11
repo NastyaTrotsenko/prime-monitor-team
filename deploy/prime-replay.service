@@ -1,0 +1,18 @@
+[Unit]
+Description=ПРАЙМ: обработка следующего исторического дня
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=prime
+Group=prime
+WorkingDirectory=/home/prime/prime-monitor
+EnvironmentFile=/home/prime/prime-monitor/.env
+ExecStart=/home/prime/.local/bin/uv run --locked prime replay
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

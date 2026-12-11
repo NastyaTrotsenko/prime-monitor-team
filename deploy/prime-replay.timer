@@ -1,0 +1,11 @@
+[Unit]
+Description=Ежедневный запуск replay для мониторинга ПРАЙМ
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+RandomizedDelaySec=60
+Unit=prime-replay.service
+
+[Install]
+WantedBy=timers.target
