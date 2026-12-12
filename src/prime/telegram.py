@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 import html
 import time
 from datetime import timedelta
@@ -129,6 +130,13 @@ def _signed_rate(value: Any) -> str:
     return "н/д" if value is None else f"{float(value) * 100:+.2f} п.п."
 
 
+class TelegramDeliveryError(RuntimeError):
+    def __init__(self, method: str, cause: Exception | None):
+        super().__init__(f"Telegram {method} failed ({type(cause).__name__})")
+        response = getattr(cause, "response", None)
+        self.status = response.status_code if response is not None else None
+
+
 class TelegramClient:
     RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
@@ -186,13 +194,28 @@ class TelegramClient:
                 last_error = exc
                 break
         logger.error("Ошибка Telegram API после %d попыток: %s", self.retries, type(last_error).__name__ if last_error else "UnknownError")
-        raise RuntimeError(f"Telegram {method} failed ({type(last_error).__name__ if last_error else 'UnknownError'})") from None
+        raise TelegramDeliveryError(method, last_error) from None
 
     def send(self, text: str) -> None:
         self._post("sendMessage", text=text)
 
     def send_photo(self, image: bytes, caption: str) -> None:
         self._post("sendPhoto", text=caption, image=image)
+
+
+def summary_parts(
+    storage: Storage, report_date: date, report: dict[str, Any], dashboard_url: str,
+) -> Iterator[tuple[str, bytes | None]]:
+    yield format_summary(report_date, report, dashboard_url), None
+    event_day = date.fromisoformat(report["event_date"])
+    yield f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day)
+    factor = report.get("factor", {})
+    if factor.get("reliable") and factor.get("components"):
+        caption = (
+            f"🧩 <b>Почему изменилась выручка</b> · сравнение двух недель до {event_day:%d.%m.%Y}. "
+            "Вклады трёх факторов показаны на диаграмме; зелёный — рост, красный — снижение."
+        )
+        yield caption, factor_waterfall_png(factor)
 
 
 def flush_outbox(
@@ -206,34 +229,19 @@ def flush_outbox(
     sent = 0
     for message in storage.pending_messages():
         try:
+            report_date = date.fromisoformat(message["report_date"])
+            report = storage.get_report(report_date)
+            if report is None:
+                logger.error("В очереди Telegram нет сохранённого отчёта: %s", report_date)
+                continue
             if message["kind"] == "summary":
-                report = storage.get_report(date.fromisoformat(message["report_date"]))
-                if report is None:
-                    logger.error("В очереди Telegram нет сохранённого отчёта: %s", message["report_date"])
-                    continue
-                formatted = format_summary(
-                    date.fromisoformat(message["report_date"]), report, dashboard_url
-                )
+                for text, image in summary_parts(storage, report_date, report, dashboard_url):
+                    if image is None:
+                        client.send(text)
+                    else:
+                        client.send_photo(image, text)
             else:
-                report = storage.get_report(date.fromisoformat(message["report_date"]))
-                if report is None:
-                    continue
-                alert = message["body"]
-                formatted = format_alert(alert, message["report_date"], dashboard_url)
-            client.send(formatted)
-            if message["kind"] == "summary":
-                event_day = date.fromisoformat(report["event_date"])
-                client.send_photo(
-                    revenue_trend_png(storage, event_day),
-                    f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}",
-                )
-                factor = report.get("factor", {})
-                if factor.get("reliable") and factor.get("components"):
-                    client.send_photo(
-                        factor_waterfall_png(factor),
-                        f"🧩 <b>Почему изменилась выручка</b> · сравнение двух недель до {event_day:%d.%m.%Y}. "
-                        "Вклады трёх факторов показаны на диаграмме; зелёный — рост, красный — снижение.",
-                    )
+                client.send(format_alert(message["body"], message["report_date"], dashboard_url))
             storage.mark_message_sent(message["message_key"])
             sent += 1
         except RuntimeError as exc:
