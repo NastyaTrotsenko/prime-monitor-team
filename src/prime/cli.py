@@ -100,7 +100,7 @@ def main() -> None:
             print(f"Отправлено сообщений: {count}")
     except Exception as exc:
         log.error("Команда %s завершилась ошибкой (%s)", args.command, type(exc).__name__)
-        if not getattr(args, "cached", False):
+        if args.command in {"report", "replay"} and not args.no_telegram and not getattr(args, "cached", False):
             send_failure_notice(
                 settings.telegram_token, settings.telegram_chat_id, current_date,
                 exc, settings.http_timeout_seconds, settings.http_retries,

@@ -237,7 +237,7 @@ def render_dashboard() -> None:
     if not reports:
         st.markdown('<div class="brand-bar"><span>СберПрайм</span><span>Мониторинг подписки</span></div>', unsafe_allow_html=True)
         st.title("Мониторинг подписки")
-        st.info("Сохранённых отчётов пока нет. Запустите replay; страница проверит данные автоматически.")
+        st.info("Сохранённых отчётов пока нет. Выполните в терминале uv run --locked prime report --date 2025-02-01 --no-telegram. Страница обновится автоматически.")
         st.stop()
 
     report_by_event = {report["event_date"]: report for report in reports}
@@ -484,7 +484,7 @@ def render_dashboard() -> None:
             st.dataframe(movement, width="stretch", hide_index=True)
             st.caption("База на начало + новые подписки − отмены = база на конец дня.")
 
-    st.subheader("Динамика выручки за выбранный период")
+    st.subheader(f"{METRICS[metric_key]} · динамика за выбранный период")
     calendar_days = (end.date() - start.date()).days + 1
     report_days = int(view["event_date"].nunique())
     missing_days = max(0, calendar_days - report_days)

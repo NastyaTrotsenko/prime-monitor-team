@@ -42,3 +42,27 @@ def test_output_file_writes_readable_text_and_json(tmp_path):
 def test_output_path_rejects_unknown_extensions():
     with pytest.raises(argparse.ArgumentTypeError, match=r"\.txt или \.json"):
         _output_path("report.csv")
+
+
+@pytest.mark.parametrize("command", [
+    ["report", "--date", "2025-02-01", "--no-telegram"],
+    ["replay", "--no-telegram"],
+    ["backfill", "--start", "2025-01-07", "--end", "2025-02-01"],
+])
+def test_silent_command_does_not_notify_on_failure(monkeypatch, tmp_path, command):
+    from unittest.mock import Mock
+    from prime import cli
+
+    monkeypatch.setattr("sys.argv", ["prime", *command])
+    monkeypatch.setenv("LOCAL_DB_PATH", str(tmp_path / "test.sqlite"))
+    monkeypatch.setattr(cli, "configure_logging", lambda path: None)
+    notify = Mock()
+    monkeypatch.setattr(cli, "send_failure_notice", notify)
+    fail = Mock(side_effect=RuntimeError("test"))
+    for name in ("process_report", "run_replay", "run_backfill"):
+        monkeypatch.setattr(cli, name, fail)
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    fail.assert_called_once()
+    notify.assert_not_called()

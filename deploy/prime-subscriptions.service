@@ -1,0 +1,18 @@
+[Unit]
+Description=ПРАЙМ — личная рассылка Telegram
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=prime
+Group=prime
+WorkingDirectory=/home/prime/prime-monitor
+ExecStart=/home/prime/prime-monitor/.venv/bin/python -m prime.subscriptions --state data/subscriptions.sqlite
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

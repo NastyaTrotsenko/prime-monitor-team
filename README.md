@@ -42,13 +42,19 @@ PRIME_DSN=строка_подключения_из_бота
 
 ## Запуск
 
-Сформировать отчёт за 31 августа 2026 года (он анализирует события по 30 августа включительно) и не отправлять Telegram-уведомления:
+Сформировать отчёт за 1 февраля 2025 года (события за 31 января) и не отправлять Telegram-уведомления:
 
 ```bash
-uv run --locked prime report --date 2026-08-31 --no-telegram
+uv run --locked prime report --date 2025-02-01 --no-telegram
 ```
 
-Запустить веб-дашборд:
+Для просмотра графиков и сравнения двух полных недель загрузите события с 6 по 31 января. Команда сохраняет отчёты локально и пропускает рассылку.
+
+```bash
+uv run --locked prime backfill --start 2025-01-07 --end 2025-02-01
+```
+
+Для запуска дашборда выполните команду ниже.
 
 ```bash
 uv run --locked streamlit run src/prime/dashboard.py
@@ -78,6 +84,28 @@ uv run --locked python -m prime.subscriptions --state data/subscriptions.sqlite
 ```
 
 После нажатия «Старт» бот пришлёт последний опубликованный отчёт, затем будет присылать новые по мере выхода. Команда `/stop` выключает рассылку для участника, а `/start` включает её снова.
+
+## Запуск на Linux с systemd
+
+Примеры в `deploy/` рассчитаны на пользователя `prime` и каталог `/home/prime/prime-monitor`. Под этим пользователем выполните установку и загрузку данных из разделов выше. Задайте права `chmod 600 .env`. Из каталога проекта установите службу дашборда с правами администратора.
+
+```bash
+sudo install -m 644 deploy/prime-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now prime-dashboard.service
+curl -fsS http://127.0.0.1:8501/_stcore/health
+```
+
+Ответ `ok` означает, что Streamlit запущен. Для просмотра с ноутбука откройте туннель командой `ssh -L 8502:127.0.0.1:8501 prime@АДРЕС_СЕРВЕРА` и перейдите на http://127.0.0.1:8502.
+
+Для переноса действующей рассылки остановите обработчик подписок и расписание на прежнем компьютере. Перенесите согласованные резервные копии SQLite с отчётами и подписками в `data/prime_monitor.sqlite` и `data/subscriptions.sqlite`. Убедитесь, что у пользователя `prime` есть права записи. Для нового бота создайте приглашения по инструкции выше. При настроенном Telegram включите обработчик и ежедневное задание на 09:00 по Москве.
+
+```bash
+sudo install -m 644 deploy/prime-replay.service deploy/prime-replay.timer deploy/prime-subscriptions.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now prime-subscriptions.service prime-replay.timer
+systemctl list-timers prime-replay.timer
+```
 
 ## Структура репозитория
 
