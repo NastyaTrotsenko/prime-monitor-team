@@ -17,7 +17,7 @@ daily AS (
     SELECT
         (t.created_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         COUNT(*)::bigint AS support_tickets
-    FROM prime.support_tickets t
+    FROM support_tickets t
     CROSS JOIN params p
     WHERE t.created_at >= p.start_ts AND t.created_at < p.end_ts
     GROUP BY (t.created_at AT TIME ZONE 'Europe/Moscow')::date

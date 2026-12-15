@@ -155,3 +155,38 @@ def test_telegram_does_not_retry_permanent_client_error(monkeypatch):
         raise AssertionError("Expected a permanent Telegram API error")
 
     assert calls == 1
+
+
+def test_daily_change_in_summary():
+    for current, previous, expected in [
+        (12500, 10000, "+2 500 ₽, +25,00 %"),
+        (75, 100, "-25 ₽, -25,00 %"),
+        (1, 3, "-2 ₽, -66,67 %"),
+        (0, 100, "-100 ₽, -100,00 %"),
+        (10, 10, "0 ₽, 0,00 %"),
+        (10, 0, "+10 ₽, процент н/д"),
+        (None, 20, "к предыдущему дню: н/д"),
+        (20, None, "к предыдущему дню: н/д"),
+    ]:
+        metrics = {"revenue": current, "revenue_previous_day": previous, "revenue_7d": 999}
+        text = format_summary(date(2026, 8, 24), {"metrics": metrics, "external": {}, "factor": {}, "status": "ok"})
+        assert expected in next(line for line in text.splitlines() if "Выручка:" in line)
+        assert "999 ₽" in text
+
+
+def test_archived_summary_requires_adjacent_day_and_respects_invalid_base(tmp_path):
+    from prime.storage import Storage
+    store = Storage(tmp_path / "test.sqlite")
+    day = date(2026, 8, 24)
+    report = {"status": "ok", "event_date": "2026-08-23", "metrics": {"revenue": 125}, "external": {}, "factor": {}}
+    def summary():
+        return next(telegram.summary_parts(store, day, report, ""))[0]
+    assert "к предыдущему дню: н/д" in summary()
+    prior = {"event_date": "2026-08-21", "metrics": {"revenue": 100}}
+    store.get_report = lambda d: prior if d == date(2026, 8, 23) else None
+    assert "к предыдущему дню: н/д" in summary()
+    prior["event_date"] = "2026-08-22"
+    assert "+25 ₽, +25,00 %" in summary()
+    assert "revenue_previous_day" not in report["metrics"]
+    report["metrics"]["revenue_previous_day"] = None
+    assert "к предыдущему дню: н/д" in summary()

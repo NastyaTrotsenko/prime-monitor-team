@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, timedelta
 from html import escape
 from typing import Any
@@ -234,10 +235,12 @@ def render_dashboard() -> None:
     reports = [report for report in storage.list_reports() if report]
 
 
+    if os.getenv("PRIME_DEMO") == "1":
+        st.info("Демонстрация на искусственных данных. Подключение к учебной базе и отправка сообщений отключены.")
     if not reports:
         st.markdown('<div class="brand-bar"><span>СберПрайм</span><span>Мониторинг подписки</span></div>', unsafe_allow_html=True)
         st.title("Мониторинг подписки")
-        st.info("Сохранённых отчётов пока нет. Запустите replay; страница проверит данные автоматически.")
+        st.info("Сохранённых отчётов пока нет. Выполните в терминале uv run --locked prime report --date 2025-02-01 --no-telegram. Страница обновится автоматически.")
         st.stop()
 
     report_by_event = {report["event_date"]: report for report in reports}
@@ -298,7 +301,7 @@ def render_dashboard() -> None:
         st.markdown("**Внешние источники**")
         show_usd = st.checkbox("Курс ЦБ USD/RUB", value=False)
         selected_event = view.sort_values("event_date", ascending=False).iloc[0]["event_date"].strftime("%Y-%m-%d")
-        if st.button("Сформировать отчёт", type="primary", use_container_width=True):
+        if os.getenv("PRIME_ALLOW_REFRESH") == "1" and os.getenv("PRIME_DEMO") != "1" and st.button("Сформировать отчёт", type="primary", use_container_width=True):
             selected_day = date.fromisoformat(selected_event)
             # report_date is the processing date; the report covers the selected event day.
             target_report_date = selected_day + timedelta(days=1)
@@ -484,7 +487,7 @@ def render_dashboard() -> None:
             st.dataframe(movement, width="stretch", hide_index=True)
             st.caption("База на начало + новые подписки − отмены = база на конец дня.")
 
-    st.subheader("Динамика выручки за выбранный период")
+    st.subheader(f"{METRICS[metric_key]} · динамика за выбранный период")
     calendar_days = (end.date() - start.date()).days + 1
     report_days = int(view["event_date"].nunique())
     missing_days = max(0, calendar_days - report_days)

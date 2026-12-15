@@ -1,0 +1,17 @@
+[Unit]
+Description=ПРАЙМ — дашборд Streamlit
+After=network.target
+
+[Service]
+User=prime
+Group=prime
+WorkingDirectory=/home/prime/prime-monitor
+ExecStart=/home/prime/prime-monitor/.venv/bin/streamlit run src/prime/dashboard.py --server.address=127.0.0.1 --server.port=8501 --server.headless=true --browser.gatherUsageStats=false
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

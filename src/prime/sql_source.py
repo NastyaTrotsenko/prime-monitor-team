@@ -36,9 +36,10 @@ class SQLSource:
     including zero-activity days, with the aliases in QUERY_CONTRACTS.
     """
 
-    def __init__(self, database_url: str, query_dir: Path, engine: Engine | None = None):
+    def __init__(self, database_url: str, query_dir: Path, engine: Engine | None = None, *, schema: str = "prime"):
         if engine is None and not database_url:
             raise ConfigurationError("PRIME_DSN не задан. Получите строку через /db в боте курса и внесите в .env")
+        self.schema = schema
         self.query_dir = query_dir
         if engine is None:
             url = database_url
@@ -72,6 +73,11 @@ class SQLSource:
         try:
             with self.engine.connect() as conn:
                 conn.execute(text("SET TIME ZONE 'Europe/Moscow'"))
+                # Keep the schema scoped to this transaction and quote it as one identifier.
+                conn.execute(
+                    text("SELECT set_config('search_path', 'pg_catalog,' || quote_ident(:schema), true)"),
+                    {"schema": self.schema},
+                )
                 for name, required in QUERY_CONTRACTS.items():
                     query = self._read_query(name)
                     frame = pd.read_sql_query(text(query), conn, params=params)

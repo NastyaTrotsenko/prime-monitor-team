@@ -21,7 +21,7 @@ daily AS (
             WHERE t.amount IS NULL OR t.amount <= 0
                OR t.status IS NULL OR t.status NOT IN ('success', 'declined', 'reversed')
         )::bigint AS invalid_transactions
-    FROM prime.transactions t
+    FROM transactions t
     CROSS JOIN params p
     WHERE t.occurred_at >= p.start_ts AND t.occurred_at < p.end_ts
     GROUP BY (t.occurred_at AT TIME ZONE 'Europe/Moscow')::date

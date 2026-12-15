@@ -2,7 +2,7 @@
 Description=Ежедневный запуск replay для мониторинга ПРАЙМ
 
 [Timer]
-OnCalendar=*-*-* 09:00:00
+OnCalendar=*-*-* 09:00:00 Europe/Moscow
 Persistent=true
 RandomizedDelaySec=60
 Unit=prime-replay.service

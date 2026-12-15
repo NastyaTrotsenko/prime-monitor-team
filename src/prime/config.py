@@ -58,6 +58,7 @@ class Settings:
     alert_close_after_days: int
     http_timeout_seconds: float
     http_retries: int
+    database_schema: str = "prime"
 
     @property
     def telegram_enabled(self) -> bool:
@@ -69,6 +70,7 @@ def get_settings() -> Settings:
     settings = Settings(
         # The course bot issues PRIME_DSN; DATABASE_URL remains a compatibility alias.
         database_url=os.getenv("PRIME_DSN", os.getenv("DATABASE_URL", "")).strip(),
+        database_schema=os.getenv("PRIME_SCHEMA", "prime").strip() or "prime",
         telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
         dashboard_url=os.getenv("DASHBOARD_URL", "").strip().rstrip("/"),
