@@ -21,7 +21,7 @@ raw_daily AS (
         COUNT(*) FILTER (WHERE p.status = 'failed')::bigint AS failed_payments,
         COUNT(DISTINCT p.subscription_id) FILTER (WHERE p.status = 'success')::bigint AS paid_subscriptions,
         COUNT(*) FILTER (WHERE p.amount IS NULL OR p.amount <= 0)::bigint AS nonpositive_amounts
-    FROM prime.payments p
+    FROM payments p
     CROSS JOIN params prm
     WHERE p.paid_at >= prm.start_ts AND p.paid_at < prm.end_ts
     GROUP BY (p.paid_at AT TIME ZONE 'Europe/Moscow')::date
@@ -31,7 +31,7 @@ revenue_by_subscription AS (
         (p.paid_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         p.subscription_id,
         SUM(p.amount) AS revenue
-    FROM prime.payments p
+    FROM payments p
     CROSS JOIN params prm
     WHERE p.status = 'success'
       AND p.paid_at >= prm.start_ts AND p.paid_at < prm.end_ts
@@ -46,8 +46,8 @@ duplicate_daily AS (
     SELECT
         (p2.paid_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         COUNT(DISTINCT p2.payment_id)::bigint AS duplicate_charges
-    FROM prime.payments p1
-    JOIN prime.payments p2
+    FROM payments p1
+    JOIN payments p2
       ON p2.subscription_id = p1.subscription_id
      AND p1.status = 'success'
      AND p2.status = 'success'

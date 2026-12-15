@@ -23,7 +23,7 @@ daily AS (
         COUNT(*) FILTER (
             WHERE u.started_at IS NULL OR u.ended_at IS NULL OR u.ended_at < u.started_at
         )::bigint AS invalid_sessions
-    FROM prime.service_usage u
+    FROM service_usage u
     CROSS JOIN params p
     WHERE (u.started_at >= p.start_ts AND u.started_at < p.end_ts)
        OR (u.started_at IS NULL AND u.ended_at >= p.start_ts AND u.ended_at < p.end_ts)

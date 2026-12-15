@@ -15,7 +15,7 @@ calendar AS (
 ),
 initial_active AS (
     SELECT COUNT(*)::bigint AS active_count
-    FROM prime.subscriptions s
+    FROM subscriptions s
     CROSS JOIN params p
     WHERE s.started_at < p.start_ts
       AND (s.ended_at IS NULL OR s.ended_at >= p.start_ts)
@@ -24,7 +24,7 @@ daily_starts AS (
     SELECT
         (s.started_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         COUNT(*)::bigint AS new_subscriptions
-    FROM prime.subscriptions s
+    FROM subscriptions s
     CROSS JOIN params p
     WHERE s.started_at >= p.start_ts AND s.started_at < p.end_ts
     GROUP BY (s.started_at AT TIME ZONE 'Europe/Moscow')::date
@@ -34,8 +34,8 @@ daily_cancellations AS (
         (s.ended_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         COUNT(*)::bigint AS cancellations,
         COUNT(*) FILTER (WHERE c.acquisition_channel = 'partner_telecom')::bigint AS partner_telecom_cancellations
-    FROM prime.subscriptions s
-    LEFT JOIN prime.clients c ON c.client_id = s.owner_client_id
+    FROM subscriptions s
+    LEFT JOIN clients c ON c.client_id = s.owner_client_id
     CROSS JOIN params p
     WHERE s.ended_at >= p.start_ts AND s.ended_at < p.end_ts
     GROUP BY (s.ended_at AT TIME ZONE 'Europe/Moscow')::date
@@ -45,8 +45,8 @@ daily_cancellation_channels AS (
         (s.ended_at AT TIME ZONE 'Europe/Moscow')::date AS day,
         COALESCE(NULLIF(BTRIM(c.acquisition_channel), ''), 'Не указан') AS acquisition_channel,
         COUNT(*)::bigint AS cancellations
-    FROM prime.subscriptions s
-    LEFT JOIN prime.clients c ON c.client_id = s.owner_client_id
+    FROM subscriptions s
+    LEFT JOIN clients c ON c.client_id = s.owner_client_id
     CROSS JOIN params p
     WHERE s.ended_at >= p.start_ts AND s.ended_at < p.end_ts
     GROUP BY

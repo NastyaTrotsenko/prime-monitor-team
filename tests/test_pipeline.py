@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 import pandas as pd
+import pytest
 
 from prime.config import Settings
 from prime.pipeline import process_report
@@ -8,7 +9,8 @@ from prime.sql_source import QUERY_CONTRACTS
 from prime.storage import Storage
 
 
-def test_cached_report_runs_without_database_or_http(tmp_path):
+@pytest.mark.parametrize("errors, expected", [(0, 60_000), (1, None)])
+def test_cached_report_runs_without_database_or_http(tmp_path, errors, expected):
     report_date = date(2026, 8, 24)
     event_date = report_date - timedelta(days=1)
     start_date = event_date - timedelta(days=28)
@@ -30,6 +32,7 @@ def test_cached_report_runs_without_database_or_http(tmp_path):
         batches["sessions"].append({"day": day, "sessions": 5_000, "invalid_sessions": 0})
         batches["support"].append({"day": day, "support_tickets": 60})
 
+    batches["payments"][-2].update(revenue=60_000, nonpositive_amounts=errors)
     settings = Settings(
         database_url="", telegram_token="", telegram_chat_id="", dashboard_url="",
         local_db_path=tmp_path / "data" / "monitor.sqlite",
@@ -48,6 +51,7 @@ def test_cached_report_runs_without_database_or_http(tmp_path):
     )
 
     assert report["event_date"] == event_date.isoformat()
+    assert report["metrics"]["revenue_previous_day"] == expected
     assert report["status"] == "ok"
     assert report["external"]["available"] is False
     assert storage.get_report(report_date)["metrics"]["revenue"] == 70_000
@@ -55,3 +59,22 @@ def test_cached_report_runs_without_database_or_http(tmp_path):
     assert storage.pending_messages() == []
     with storage.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 0
+
+
+def test_truncated_export_blocks_revenue_even_if_payments_above_floor():
+    from prime.pipeline import _payment_issue
+    failed = [{"check": name, "passed": False, "severity": "error"}
+              for name in ("transaction_volume", "session_volume")]
+    assert _payment_issue(failed)
+    assert not _payment_issue(failed[:1])
+
+
+def test_silent_replay_never_queues_later_delivery(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from prime.config import get_settings
+    from prime.pipeline import run_replay
+    settings = replace(get_settings(), local_db_path=tmp_path / "demo.sqlite")
+    monkeypatch.setattr("prime.pipeline.process_report", lambda *args, **kwargs: kwargs)
+    result = run_replay(settings, send_telegram=False)
+    assert result["queue_notifications"] is False
+    assert result["replay_checkpoint"] is True

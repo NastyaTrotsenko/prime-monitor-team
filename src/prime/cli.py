@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     replay = sub.add_parser("replay", help="Обработать следующую историческую дату")
-    replay.add_argument("--no-telegram", action="store_true", help="Оставить сообщения в локальной очереди")
+    replay.add_argument("--no-telegram", action="store_true", help="Обработать дату без отправки и постановки сообщений в очередь")
 
     backfill = sub.add_parser("backfill", help="Пересчитать диапазон без отправки в Telegram")
     backfill.add_argument("--start", type=_date, required=True)

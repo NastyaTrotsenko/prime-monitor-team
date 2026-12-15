@@ -29,6 +29,23 @@ def _prepare_sources(settings: Settings, report_date: date, source: SQLSource, s
     return batches, start, end
 
 
+def _payment_issue(checks: list[dict[str, Any]]) -> bool:
+    # Two independent streams below their volume floor suggest a truncated export.
+    failed = {c["check"] for c in checks if not c["passed"] and c["severity"] == "error"}
+    if {"transaction_volume", "session_volume"} <= failed:
+        return True
+    for check in checks:
+        if check["passed"] or check["severity"] != "error":
+            continue
+        if check["check"] in {"payment_volume", "payment_values", "duplicate_charges", "revenue_reconciliation"}:
+            return True
+        if check["check"] == "calendar_coverage" and (
+            check.get("value") is None or "payments" in check["value"]
+        ):
+            return True
+    return False
+
+
 def _build_report(
     settings: Settings,
     report_date: date,
@@ -41,6 +58,11 @@ def _build_report(
     daily = combine_daily(batches, start, end)
     checks = quality_checks(daily, event_date, settings.volume_drop_ratio)
     metrics, factor = calculate_metrics(daily, event_date)
+    previous_day = event_date - timedelta(days=1)
+    previous = daily.loc[daily["day"] == previous_day, "revenue"].dropna()
+    metrics["revenue_previous_day"] = None
+    if not previous.empty and not _payment_issue(quality_checks(daily, previous_day, settings.volume_drop_ratio)):
+        metrics["revenue_previous_day"] = float(previous.iloc[0])
     # Enrich the complete calendar with a derived ratio used by the weekday anomaly baseline.
     daily["failed_payment_rate"] = daily["failed_payment_rate"].where(
         daily["failed_payment_rate"].notna(), 0.0
@@ -66,12 +88,7 @@ def _build_report(
             "value": len(failed_checks),
             "details": "Не интерпретируйте затронутые метрики до проверки источника. " + details,
         }]
-        payment_issue = any(name in names for name in (
-            "payment_volume", "payment_values", "duplicate_charges", "revenue_reconciliation"
-        )) or any(
-            check["check"] == "calendar_coverage" and "payments" in check.get("value", [])
-            for check in failed_checks
-        )
+        payment_issue = _payment_issue(failed_checks)
         session_issue = any(name in names for name in ("session_volume", "session_ranges")) or any(
             check["check"] == "calendar_coverage" and "sessions" in check.get("value", [])
             for check in failed_checks
@@ -149,7 +166,7 @@ def process_report(
                 + ". Сначала выполните обычную загрузку, пока база доступна."
             )
     elif batches is None:
-        source = SQLSource(settings.database_url, settings.sql_queries_dir)
+        source = SQLSource(settings.database_url, settings.sql_queries_dir, schema=settings.database_schema)
         batches, start, end = _prepare_sources(settings, report_date, source, storage)
     else:
         if source_period is None:
@@ -166,11 +183,14 @@ def process_report(
         factor=payload["factor"], external=payload["external"],
         replay_checkpoint=replay_checkpoint,
         close_after_days=settings.alert_close_after_days,
-        manage_incidents=not backfill and not offline,
+        manage_incidents=not backfill and not offline and queue_notifications is not False,
         queue_notifications=(not backfill if queue_notifications is None else queue_notifications),
     )
     _serialize_json(payload, settings.report_dir / f"report_{report_date.isoformat()}.json")
     bad_count = sum(not check["passed"] for check in payload["checks"])
+    logger.info("Проверки %s: %s", report_date, ", ".join(
+        f"{c['check']}={'OK' if c['passed'] else 'FAIL'}" for c in payload["checks"]
+    ))
     logger.info("report_date=%s status=%s quality_issues=%d alerts=%d", report_date, payload["status"], bad_count, len(payload["alerts"]))
     if send_telegram and not backfill:
         delivered = flush_outbox(
@@ -195,11 +215,11 @@ def run_replay(settings: Settings, send_telegram: bool = True) -> dict[str, Any]
             )
         return None
     try:
-        report = process_report(settings, next_date, send_telegram=send_telegram, replay_checkpoint=True)
+        report = process_report(settings, next_date, send_telegram=send_telegram, queue_notifications=send_telegram, replay_checkpoint=True)
         logger.info("replay: успешно обработана дата %s", next_date)
         return report
     except Exception as exc:
-        logger.exception("replay: ошибка обработки даты %s (%s)", next_date, type(exc).__name__)
+        logger.error("replay: ошибка обработки даты %s (%s)", next_date, type(exc).__name__)
         raise
 
 
@@ -209,7 +229,7 @@ def run_backfill(settings: Settings, start_date: date, end_date: date) -> list[d
     # Each report D consumes event days [D-29, D): the event date plus 28 baseline days.
     start_event = start_date - timedelta(days=29)
     end_event_exclusive = end_date
-    source = SQLSource(settings.database_url, settings.sql_queries_dir)
+    source = SQLSource(settings.database_url, settings.sql_queries_dir, schema=settings.database_schema)
     batches = source.fetch(start_event, end_event_exclusive)
     Storage(settings.local_db_path).save_sources(batches)
     results: list[dict[str, Any]] = []

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, timedelta
 from html import escape
 from typing import Any
@@ -234,6 +235,8 @@ def render_dashboard() -> None:
     reports = [report for report in storage.list_reports() if report]
 
 
+    if os.getenv("PRIME_DEMO") == "1":
+        st.info("Демонстрация на искусственных данных. Подключение к учебной базе и отправка сообщений отключены.")
     if not reports:
         st.markdown('<div class="brand-bar"><span>СберПрайм</span><span>Мониторинг подписки</span></div>', unsafe_allow_html=True)
         st.title("Мониторинг подписки")
@@ -298,7 +301,7 @@ def render_dashboard() -> None:
         st.markdown("**Внешние источники**")
         show_usd = st.checkbox("Курс ЦБ USD/RUB", value=False)
         selected_event = view.sort_values("event_date", ascending=False).iloc[0]["event_date"].strftime("%Y-%m-%d")
-        if st.button("Сформировать отчёт", type="primary", use_container_width=True):
+        if os.getenv("PRIME_ALLOW_REFRESH") == "1" and os.getenv("PRIME_DEMO") != "1" and st.button("Сформировать отчёт", type="primary", use_container_width=True):
             selected_day = date.fromisoformat(selected_event)
             # report_date is the processing date; the report covers the selected event day.
             target_report_date = selected_day + timedelta(days=1)

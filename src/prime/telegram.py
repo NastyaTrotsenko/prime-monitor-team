@@ -4,8 +4,8 @@ import logging
 from collections.abc import Iterator
 import html
 import time
-from datetime import timedelta
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from typing import Any
 
@@ -17,11 +17,25 @@ from prime.telegram_charts import factor_waterfall_png, revenue_trend_png
 logger = logging.getLogger(__name__)
 
 
+def _daily_change(current: Any, previous: Any) -> str:
+    if current is None or previous is None:
+        return "к предыдущему дню: н/д"
+    base = Decimal(str(previous))
+    delta = (Decimal(str(current)) - base).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amount = f"{delta:+,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00") if delta else "0"
+    if not base:
+        return f"{amount} ₽, процент н/д к предыдущему дню"
+    rate = (delta * 100 / base).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    percent = f"{rate:+.2f}".replace(".", ",") if rate else "0,00"
+    return f"{amount} ₽, {percent} % к предыдущему дню"
+
+
 def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: str = "") -> str:
     metrics = payload.get("metrics", {})
     external = payload.get("external", {})
     event_date = date.fromisoformat(payload["event_date"]) if payload.get("event_date") else None
     quality_issue = payload.get("status") != "ok"
+    comparison = None if quality_issue else metrics.get("revenue_previous_day")
     lines = [
         "📊 <b>ПРАЙМ · дневной отчёт</b>",
         f"🗓 События: <b>{event_date:%d.%m.%Y} МСК</b>" if event_date else "🗓 События: <b>дата не указана</b>",
@@ -31,7 +45,8 @@ def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: st
         lines.extend(["", "⚠️ <b>Проверка данных не пройдена</b>", "Значения могут быть неполными; бизнес-предупреждения по этому дню не формировались."])
     lines.extend([
         "", "💰 <b>Выручка и платежи</b>",
-        f"• Выручка: <b>{_money(metrics.get('revenue'))}</b>",
+        f"• Выручка: <b>{_money(metrics.get('revenue'))}</b> "
+        f"({_daily_change(metrics.get('revenue'), comparison)})",
         f"• Успешные платежи: {_integer(metrics.get('successful_payments'))}",
         f"• Средний платёж: {_money(metrics.get('average_payment'))}",
         "", "👥 <b>Подписки</b>",
@@ -44,6 +59,8 @@ def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: st
     ])
     if external.get("available"):
         lines.extend(["", f"💱 USD/RUB на {html.escape(str(external.get('actual_date', '—')))}: {_number(external.get('usd_rub'), 2)}"])
+    else:
+        lines.append("💱 Курс Банка России недоступен.")
     if dashboard_url:
         safe_url = html.escape(dashboard_url, quote=True)
         lines.extend(["", f"🔗 <a href=\"{safe_url}\">Открыть дашборд</a>"])
@@ -206,8 +223,14 @@ class TelegramClient:
 def summary_parts(
     storage: Storage, report_date: date, report: dict[str, Any], dashboard_url: str,
 ) -> Iterator[tuple[str, bytes | None]]:
-    yield format_summary(report_date, report, dashboard_url), None
     event_day = date.fromisoformat(report["event_date"])
+    # Old SQLite reports predate the comparison field. Never bypass an explicit quality veto.
+    if "revenue_previous_day" not in report["metrics"]:
+        previous = storage.get_report(report_date - timedelta(days=1))
+        if previous and previous.get("status", "ok") == "ok" and previous.get("event_date") == (event_day - timedelta(days=1)).isoformat():
+            metrics = {**report["metrics"], "revenue_previous_day": previous["metrics"].get("revenue")}
+            report = {**report, "metrics": metrics}
+    yield format_summary(report_date, report, dashboard_url), None
     yield f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day)
     factor = report.get("factor", {})
     if factor.get("reliable") and factor.get("components"):

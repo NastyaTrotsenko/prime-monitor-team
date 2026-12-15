@@ -6,14 +6,14 @@
 	<string>com.prime-monitor.replay</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Users/nastya/.local/bin/uv</string>
+		<string>/ABSOLUTE/PATH/uv</string>
 		<string>run</string>
 		<string>--locked</string>
 		<string>prime</string>
 		<string>replay</string>
 	</array>
 	<key>WorkingDirectory</key>
-	<string>/Users/nastya/Documents/ChatGPT/Питон новый итоговый проект</string>
+	<string>/ABSOLUTE/PATH/prime-monitor</string>
 	<key>StartCalendarInterval</key>
 	<dict>
 		<key>Hour</key>
@@ -22,8 +22,8 @@
 		<integer>0</integer>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>/Users/nastya/Documents/ChatGPT/Питон новый итоговый проект/logs/replay_launchd.out.log</string>
+	<string>/ABSOLUTE/PATH/prime-monitor/logs/replay_launchd.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/nastya/Documents/ChatGPT/Питон новый итоговый проект/logs/replay_launchd.err.log</string>
+	<string>/ABSOLUTE/PATH/prime-monitor/logs/replay_launchd.err.log</string>
 </dict>
 </plist>

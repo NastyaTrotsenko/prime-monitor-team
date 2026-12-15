@@ -19,7 +19,7 @@ def main() -> None:
         inspector = inspect(engine)
         # Inspect only the shared read-only course schema; do not expose the
         # student's personal schema name or unrelated database metadata.
-        schema = "prime"
+        schema = settings.database_schema
         for table in inspector.get_table_names(schema=schema):
             print(f"{schema}.{table}")
             for column in inspector.get_columns(table, schema=schema):
