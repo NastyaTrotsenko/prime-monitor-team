@@ -30,25 +30,63 @@ def _daily_change(current: Any, previous: Any) -> str:
     return f"{amount} ₽, {percent} % к предыдущему дню"
 
 
+def _quality_lines(alert: dict[str, Any]) -> list[str]:
+    labels = {
+        "payment_volume": "Успешные платежи", "transaction_volume": "Транзакции",
+        "session_volume": "Сессии", "payment_values": "Некорректные суммы",
+        "duplicate_charges": "Подозрительные повторы списаний",
+        "transaction_values": "Ошибки операций", "session_ranges": "Ошибки времени сессий",
+        "revenue_reconciliation": "Расхождение при сверке выручки",
+    }
+    sources = {"payments": "платежи", "sessions": "сессии", "transactions": "транзакции",
+               "support": "поддержка", "subscriptions": "подписки"}
+    lines = []
+    if any(c["check"].endswith("_volume") or c["check"] == "calendar_coverage"
+           for c in alert.get("failures", [])):
+        lines.append("Возможна неполная выгрузка данных.")
+    for check in alert.get("failures", []):
+        key, value = check["check"], check.get("value")
+        if key == "calendar_coverage":
+            missing = ", ".join(sources.get(item, "источник") for item in value or [])
+            lines.append("• Нет строк за день" + (f" — {missing}" if missing else ""))
+        elif key.endswith("_volume"):
+            usual = check.get("baseline_median")
+            lines.append(f"• {labels[key]}: {_count(value)}" + (f" при обычном уровне {_count(usual)}" if usual else ""))
+        else:
+            lines.append(f"• {labels.get(key, 'Проверка данных')}: {_count(value)}")
+    if alert.get("payments_unreliable"):
+        lines.append("Выручка скрыта. По этим данным нельзя судить о падении продаж.")
+    return lines
+
+
 def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: str = "") -> str:
     metrics = payload.get("metrics", {})
     external = payload.get("external", {})
     event_date = date.fromisoformat(payload["event_date"]) if payload.get("event_date") else None
     quality_issue = payload.get("status") != "ok"
     comparison = None if quality_issue else metrics.get("revenue_previous_day")
+    average = metrics.get("average_payment")
+    average_label = f"{_number(average, 2)} ₽" if average is not None else "н/д"
+    prior = metrics.get("average_payment_previous_day")
+    if average is not None and prior is not None:
+        average_label += f" (днём ранее {_number(prior, 2)} ₽)"
     lines = [
         "📊 <b>ПРАЙМ · дневной отчёт</b>",
         f"🗓 События: <b>{event_date:%d.%m.%Y} МСК</b>" if event_date else "🗓 События: <b>дата не указана</b>",
         f"🧾 Отчёт: {report_date:%d.%m.%Y}",
     ]
     if quality_issue:
-        lines.extend(["", "⚠️ <b>Проверка данных не пройдена</b>", "Значения могут быть неполными; бизнес-предупреждения по этому дню не формировались."])
+        lines.extend(["", "⚠️ <b>Проверка данных не пройдена</b>"])
+        for alert in payload.get("alerts", []):
+            if alert.get("rule_key") == "data_quality":
+                lines.extend(_quality_lines(alert))
+        lines.append("Бизнес-сигналы за этот день отключены до проверки выгрузки.")
     lines.extend([
         "", "💰 <b>Выручка и платежи</b>",
         f"• Выручка: <b>{_money(metrics.get('revenue'))}</b> "
         f"({_daily_change(metrics.get('revenue'), comparison)})",
         f"• Успешные платежи: {_integer(metrics.get('successful_payments'))}",
-        f"• Средний платёж: {_money(metrics.get('average_payment'))}",
+        f"• Средний платёж: {average_label}",
         "", "👥 <b>Подписки</b>",
         f"• Активные: {_integer(metrics.get('active_subscriptions'))}",
         f"• Новые: {_integer(metrics.get('new_subscriptions'))} · отмены: {_integer(metrics.get('cancellations'))}",
@@ -57,6 +95,10 @@ def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: st
         f"• Отмены: {_integer(metrics.get('cancellations_7d'))}",
         f"• Сессии: {_integer(metrics.get('sessions_7d'))} · обращения в поддержку: {_integer(metrics.get('support_tickets_7d'))}",
     ])
+    gaps = metrics.get("revenue_gaps", [])
+    if gaps:
+        dates = ", ".join(date.fromisoformat(x).strftime("%d.%m") for x in gaps)
+        lines.append(f"⚠️ Пропуски в данных о выручке за {dates}. Сравнение недель недоступно.")
     if external.get("available"):
         lines.extend(["", f"💱 USD/RUB на {html.escape(str(external.get('actual_date', '—')))}: {_number(external.get('usd_rub'), 2)}"])
     else:
@@ -67,13 +109,23 @@ def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: st
     if payload.get("factor", {}).get("reliable", True):
         lines.extend(["", "🧩 Ниже — графики выручки и факторов её изменения."])
     else:
-        lines.extend(["", "⚠️ Факторный анализ не рассчитан: недостаточно надёжных данных."])
+        lines.extend(["", "Факторный анализ недоступен. " + html.escape(payload["factor"].get("note", ""))])
     return "\n".join(lines)[:4000]
 
 
 def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "") -> str:
     event_day = date.fromisoformat(report_date) - timedelta(days=1)
     rule_key = alert.get("rule_key")
+    if rule_key == "data_quality":
+        lines = [
+            "⚠️ <b>ПРАЙМ · Проблема качества данных</b>",
+            f"События за {event_day:%d.%m.%Y} МСК · отчёт {date.fromisoformat(report_date):%d.%m.%Y}",
+            "", *_quality_lines(alert), "",
+            "Проверьте полноту выгрузки и повторите расчёт после исправления данных.",
+        ]
+        if dashboard_url:
+            lines.append(f'🔗 <a href="{html.escape(dashboard_url, quote=True)}">Открыть дашборд</a>')
+        return "\n".join(lines)
     title = {
         "revenue_deviation": "Изменилась выручка",
         "cancellation_surge": "Выросло число отмен",
@@ -98,8 +150,13 @@ def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "
     details = str(alert.get("details", ""))
     if "канал partner_telecom:" in details:
         channel = details.split("канал partner_telecom:", 1)[1].split(" отмен", 1)[0].strip()
-        lines.append(f"Канал partner_telecom: {channel} отмен")
-    lines.extend(["", "Проверьте этот день и сопоставьте изменение с событиями продукта."])
+        lines.append(f"Канал partner_telecom: {channel.replace(',', ' ')} отмен")
+    action = {
+        "cancellation_surge": "Проверьте массовые отключения по каналам и изменения условий у партнёров.",
+        "failed_payment_rate": "Проверьте причины отказов и доступность платёжного шлюза.",
+        "revenue_deviation": "Сравните число оплат и средний платёж, проверьте изменения тарифов.",
+    }
+    lines.extend(["", action.get(rule_key, "Проверьте источник изменения показателя.")])
     if dashboard_url:
         lines.append(f"🔗 <a href=\"{html.escape(dashboard_url, quote=True)}\">Открыть дашборд</a>")
     return "\n".join(lines)[:4000]
@@ -231,12 +288,16 @@ def summary_parts(
             metrics = {**report["metrics"], "revenue_previous_day": previous["metrics"].get("revenue")}
             report = {**report, "metrics": metrics}
     yield format_summary(report_date, report, dashboard_url), None
-    yield f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day)
+    gaps = tuple(report["metrics"].get("revenue_gaps", []))
+    yield f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day, gaps)
     factor = report.get("factor", {})
     if factor.get("reliable") and factor.get("components"):
+        largest = max(factor["components"], key=lambda part: abs(part["impact"]))
         caption = (
             f"🧩 <b>Почему изменилась выручка</b> · сравнение двух недель до {event_day:%d.%m.%Y}. "
-            "Вклады трёх факторов показаны на диаграмме; зелёный — рост, красный — снижение."
+            f"Разница {_signed_money(factor['change'])}.\n"
+            f"Самый большой вклад по модулю — {html.escape(largest['factor'].lower())} "
+            f"({_signed_money(largest['impact'])})."
         )
         yield caption, factor_waterfall_png(factor)
 
