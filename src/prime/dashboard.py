@@ -337,6 +337,9 @@ def render_dashboard() -> None:
     checks = selected["checks"]
     failed_checks = [check for check in checks if not check.get("passed", False)]
     metrics = selected["metrics"]
+    if metrics.get("revenue_gaps"):
+        gaps = ", ".join(date.fromisoformat(x).strftime("%d.%m") for x in metrics["revenue_gaps"])
+        st.warning(f"Неполные данные о выручке за {gaps}. Сравнение двух недель недоступно.")
     st.subheader("Ключевые показатели за день")
     metric_cards = [
         ("Выручка", format_money(metrics.get("revenue")), "Сумма успешных платежей"),
@@ -661,7 +664,8 @@ def render_dashboard() -> None:
         st.subheader("Сигналы системы")
         alert_rows = [{
             "Сигнал": alert.get("title", "Отклонение"),
-            "Показатель": METRICS.get(alert.get("metric", ""), alert.get("metric", "—")),
+            "Показатель": ("Проверок с ошибками" if alert.get("rule_key") == "data_quality"
+                           else METRICS.get(alert.get("metric", ""), alert.get("metric", "—"))),
             "Значение": format_value(alert.get("value")),
             "Обычный уровень": format_value(alert.get("baseline_median")),
             "Пояснение": str(alert.get("details", "")),

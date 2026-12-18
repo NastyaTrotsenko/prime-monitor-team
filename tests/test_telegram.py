@@ -190,3 +190,37 @@ def test_archived_summary_requires_adjacent_day_and_respects_invalid_base(tmp_pa
     assert "revenue_previous_day" not in report["metrics"]
     report["metrics"]["revenue_previous_day"] = None
     assert "к предыдущему дню: н/д" in summary()
+
+
+def test_quality_alert_explains_which_streams_are_incomplete():
+    alert = {
+        "rule_key": "data_quality", "payments_unreliable": True,
+        "failures": [{"check": "session_volume", "baseline_median": 1000, "value": 0},
+                     {"check": "transaction_volume", "baseline_median": 800, "value": 5}],
+    }
+    text = telegram.format_alert(alert, "2026-08-31")
+    assert "неполная выгрузка" in text
+    assert "Сессии: 0" in text and "Транзакции: 5" in text
+    assert "Выручка скрыта" in text and "медиана н/д" not in text
+    assert "30.08.2026" in text
+
+
+def test_revenue_chart_masks_bad_point_but_keeps_real_zero(tmp_path):
+    import pandas as pd
+    from prime.storage import Storage
+    from prime.telegram_charts import revenue_trend_png
+
+    store = Storage(tmp_path / "chart.sqlite")
+    day = date(2026, 4, 15)
+
+    def draw(value, gaps):
+        store.save_sources({"payments": pd.DataFrame([
+            {"day": date(2026, 4, 14), "revenue": 500},
+            {"day": day, "revenue": value},
+            {"day": date(2026, 4, 16), "revenue": 510},
+        ])})
+        return revenue_trend_png(store, date(2026, 4, 16), gaps)
+
+    hidden = draw(0, (day.isoformat(),))
+    assert hidden == draw(250, (day.isoformat(),))
+    assert hidden != draw(0, ())

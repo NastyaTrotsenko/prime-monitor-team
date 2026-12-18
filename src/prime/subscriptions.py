@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import secrets
@@ -16,7 +17,7 @@ import requests
 
 from prime.config import Settings, get_settings
 from prime.storage import Storage
-from prime.telegram import TelegramClient, TelegramDeliveryError, summary_parts
+from prime.telegram import TelegramClient, TelegramDeliveryError, format_alert, summary_parts
 
 log = logging.getLogger(__name__)
 
@@ -80,17 +81,21 @@ def handle_command(conn, store, chat_id: int, text: str, owner: str) -> str | No
 def deliver(conn, store, member, client, dashboard_url: str):
     with store.connect() as reports:
         rows = reports.execute(
-            """SELECT rowid, report_date FROM outbox
-               WHERE kind='summary' AND sent_at IS NOT NULL AND rowid>? ORDER BY rowid""",
+            """SELECT rowid, report_date, kind, body FROM outbox
+               WHERE kind IN ('summary','alert') AND sent_at IS NOT NULL AND rowid>? ORDER BY rowid""",
             (member["last_report"],),
         ).fetchall()
     delivered_parts = member["delivered_parts"]
     for row in rows:
         day = date.fromisoformat(row["report_date"])
-        report = store.get_report(day)
-        if report is None:
-            raise ValueError(f"Нет сохранённого отчёта за {day}")
-        for index, (text, image) in enumerate(summary_parts(store, day, report, dashboard_url)):
+        if row["kind"] == "alert":
+            parts = [(format_alert(json.loads(row["body"]), row["report_date"], dashboard_url), None)]
+        else:
+            report = store.get_report(day)
+            if report is None:
+                raise ValueError(f"Нет сохранённого отчёта за {day}")
+            parts = summary_parts(store, day, report, dashboard_url)
+        for index, (text, image) in enumerate(parts):
             if index < delivered_parts:
                 continue
             if image is None:

@@ -52,6 +52,10 @@ def test_cached_report_runs_without_database_or_http(tmp_path, errors, expected)
 
     assert report["event_date"] == event_date.isoformat()
     assert report["metrics"]["revenue_previous_day"] == expected
+    assert report["metrics"]["revenue_7d"] == (None if errors else 480_000)
+    assert report["factor"]["reliable"] is (not errors)
+    gaps = [(event_date - timedelta(days=1)).isoformat()] if errors else []
+    assert report["metrics"]["revenue_gaps"] == gaps
     assert report["status"] == "ok"
     assert report["external"]["available"] is False
     assert storage.get_report(report_date)["metrics"]["revenue"] == 70_000

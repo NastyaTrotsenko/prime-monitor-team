@@ -191,3 +191,20 @@ def test_material_invalid_quality_rates_fail():
     failed_checks = {check["check"] for check in checks if not check["passed"]}
 
     assert {"duplicate_charges", "transaction_values", "session_ranges"} <= failed_checks
+
+
+def test_each_business_rule_can_trigger_independently():
+    start = date(2026, 1, 1)
+    day = start + timedelta(days=34)
+    for source, field, value, rule in [
+        ("subscriptions", "cancellations", 900, "cancellation_surge"),
+        ("payments", "revenue", 25_000, "revenue_deviation"),
+        ("payments", "revenue", 125_000, "revenue_deviation"),
+        ("payments", "failed_payments", 80, "failed_payment_rate"),
+    ]:
+        batches = make_batches(start)
+        batches[source].loc[34, field] = value
+        daily = combine_daily(batches, start, day + timedelta(days=1))
+        checks = quality_checks(daily, day, 0.5)
+        metrics, _ = calculate_metrics(daily, day)
+        assert [a["rule_key"] for a in detect_anomalies(daily, day, checks, metrics, 6, 0.5)] == [rule]

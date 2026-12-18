@@ -82,3 +82,28 @@ def test_group_cannot_claim_invite_and_poll_offset_survives_restart(setup, monke
     assert offsets == [0, 42]
     assert sent == []
     assert conn.execute("SELECT chat_id FROM members").fetchone()[0] is None
+
+
+def test_private_delivery_includes_only_published_alerts_once(setup):
+    conn, store = setup
+    token = sub.invite(conn, "Лиля")
+    with conn:
+        sub.handle_command(conn, store, 2, f"/start {token}", "1")
+        conn.execute("UPDATE members SET last_report=3 WHERE chat_id=2")
+    with store.connect() as db:
+        db.execute("""INSERT INTO outbox VALUES
+            ('issue', '2026-08-31', 'alert', '{"rule_key":"data_quality"}', NULL, NULL)""")
+    calls = []
+    client = SimpleNamespace(send=calls.append)
+
+    def deliver():
+        member = conn.execute("SELECT * FROM members WHERE chat_id=2").fetchone()
+        sub.deliver(conn, store, member, client, "")
+
+    deliver()
+    assert not calls
+    store.mark_message_sent("issue")
+    deliver()
+    deliver()
+    assert len(calls) == 1
+    assert "Проблема качества данных" in calls[0]

@@ -57,16 +57,30 @@ def _build_report(
     event_date = report_date - timedelta(days=1)
     daily = combine_daily(batches, start, end)
     checks = quality_checks(daily, event_date, settings.volume_drop_ratio)
+    # Check before masking so one bad day cannot change another day's baseline.
+    history = {
+        day: quality_checks(daily, day, settings.volume_drop_ratio)
+        for day in (event_date - timedelta(days=i) for i in range(1, 14))
+    }
+    gaps = [day for day, results in history.items() if _payment_issue(results)]
+    daily.loc[daily["day"].isin(gaps), [
+        "revenue", "successful_payments", "failed_payments", "failed_payment_rate",
+    ]] = float("nan")
+    session_gaps = [
+        day for day, results in history.items()
+        if any(not c["passed"] and c["check"] in ("session_volume", "session_ranges") for c in results)
+    ]
+    daily.loc[daily["day"].isin(session_gaps), "sessions"] = float("nan")
     metrics, factor = calculate_metrics(daily, event_date)
     previous_day = event_date - timedelta(days=1)
     previous = daily.loc[daily["day"] == previous_day, "revenue"].dropna()
     metrics["revenue_previous_day"] = None
-    if not previous.empty and not _payment_issue(quality_checks(daily, previous_day, settings.volume_drop_ratio)):
+    metrics["average_payment_previous_day"] = None
+    if not previous.empty:
         metrics["revenue_previous_day"] = float(previous.iloc[0])
-    # Enrich the complete calendar with a derived ratio used by the weekday anomaly baseline.
-    daily["failed_payment_rate"] = daily["failed_payment_rate"].where(
-        daily["failed_payment_rate"].notna(), 0.0
-    )
+        paid = daily.loc[daily["day"] == previous_day, "successful_payments"].iloc[0]
+        if paid > 0:
+            metrics["average_payment_previous_day"] = float(previous.iloc[0] / paid)
     alerts = detect_anomalies(
         daily, event_date, checks, metrics,
         settings.anomaly_mad_multiplier, settings.anomaly_min_relative_change,
@@ -86,6 +100,8 @@ def _build_report(
             "title": "Проблема качества данных",
             "metric": "data_quality",
             "value": len(failed_checks),
+            "failures": failed_checks,
+            "payments_unreliable": _payment_issue(failed_checks),
             "details": "Не интерпретируйте затронутые метрики до проверки источника. " + details,
         }]
         payment_issue = _payment_issue(failed_checks)
@@ -94,6 +110,7 @@ def _build_report(
             for check in failed_checks
         )
         if payment_issue:
+            gaps.append(event_date)
             for name in (
                 "revenue", "successful_payments", "failed_payments", "average_payment",
                 "paid_subscriptions", "failed_payment_rate", "revenue_7d",
@@ -123,6 +140,7 @@ def _build_report(
         if any(check["check"] == "calendar_coverage" and "support" in check.get("value", []) for check in failed_checks):
             metrics["support_tickets"] = None
             metrics["support_tickets_7d"] = None
+    metrics["revenue_gaps"] = [day.isoformat() for day in sorted(gaps)]
     external = (
         {"available": False, "source": "Банк России", "requested_for": event_date.isoformat(),
          "note": "Офлайн-режим: использованы локальные снимки; внешнее API не вызывалось."}

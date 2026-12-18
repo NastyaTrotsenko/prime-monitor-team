@@ -62,7 +62,7 @@ def _money(value: float) -> str:
     return f"{value:,.0f} руб.".replace(",", " ")
 
 
-def revenue_trend_png(storage: Storage, event_day: date) -> bytes:
+def revenue_trend_png(storage: Storage, event_day: date, gaps: tuple[str, ...] = ()) -> bytes:
     """Render saved daily payment data as an inline Telegram chart."""
     start = event_day - timedelta(days=13)
     batches = storage.load_sources(start, event_day + timedelta(days=1))
@@ -75,7 +75,7 @@ def revenue_trend_png(storage: Storage, event_day: date) -> bytes:
             by_day[day] = None if pd.isna(row["revenue"]) else float(row["revenue"])
 
     days = [start + timedelta(days=index) for index in range(14)]
-    values = [by_day.get(day) for day in days]
+    values = [None if day.isoformat() in gaps else by_day.get(day) for day in days]
     valid = [value for value in values if value is not None]
     image, draw = _canvas("Динамика выручки", f"Дневная выручка · {start:%d.%m.%Y} — {event_day:%d.%m.%Y}")
     if not valid:
@@ -97,14 +97,17 @@ def revenue_trend_png(storage: Storage, event_day: date) -> bytes:
         draw.text((left - 90, y - 12), _money(amount), font=_font(15), fill=MUTED)
 
     points: list[tuple[int, int, float]] = []
+    if None in values:
+        draw.text((left, 148), "н/д — нет надёжных данных", font=_font(18), fill=MUTED)
     for index, value in enumerate(values):
-        if value is None:
-            continue
         x = round(left + index * (right - left) / 13)
+        if value is None:
+            draw.text((x - 14, bottom - 24), "н/д", font=_font(16), fill=MUTED)
+            continue
         y = round(bottom - (value - low) * (bottom - top) / (high - low))
+        if index and values[index - 1] is not None:
+            draw.line((*points[-1][:2], x, y), fill=GREEN, width=6)
         points.append((x, y, value))
-    for first, second in zip(points, points[1:]):
-        draw.line((first[0], first[1], second[0], second[1]), fill=GREEN, width=6)
     for x, y, _ in points:
         draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill=DARK_GREEN, outline=CARD, width=2)
 
@@ -114,7 +117,7 @@ def revenue_trend_png(storage: Storage, event_day: date) -> bytes:
         box = draw.textbbox((0, 0), label, font=_font(16))
         draw.text((x - (box[2] - box[0]) / 2, bottom + 24), label, font=_font(16), fill=MUTED)
 
-    if points:
+    if points and values[-1] is not None:
         latest_x, latest_y, latest_value = points[-1]
         label = _money(latest_value)
         label_font = _font(17, bold=True)
