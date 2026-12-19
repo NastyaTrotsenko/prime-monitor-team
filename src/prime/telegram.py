@@ -66,13 +66,18 @@ def _business_alerts(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _revenue_title(alert: dict[str, Any]) -> str:
-    baseline = alert.get("baseline_median")
+    baseline = alert.get("previous_day", alert.get("baseline_median"))
     value = alert.get("value")
     if not baseline or value is None or value == baseline:
         return "Изменилась выручка"
     label = "Рост выручки" if value > baseline else "Падение выручки"
     percent = f"{abs(value / baseline - 1) * 100:.2f}".replace(".", ",")
-    return f"{label} на {percent} % относительно медианы"
+    period = "за сутки" if "previous_day" in alert else "относительно медианы"
+    return f"{label} на {percent} % {period}"
+
+
+def _daily_failure_line(alert: dict[str, Any]) -> str:
+    return f"Днём ранее: {_rate(alert['previous_day'])} · за сутки: {_signed_rate(alert['daily_difference'])}"
 
 
 def _anomaly_lines(alert: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
@@ -88,6 +93,10 @@ def _anomaly_lines(alert: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
         f"🔴 <b>{html.escape(label)}</b>",
         f"За день: <b>{render(alert.get('value'))}</b> · обычно: {render(alert.get('baseline_median'))}",
     ]
+    if rule == "revenue_deviation" and "previous_day" in alert:
+        lines[1] = f"Днём ранее: {_money(alert['previous_day'])} · за день: <b>{_money(alert['value'])}</b>"
+    if rule == "failed_payment_rate" and "daily_difference" in alert:
+        lines.append(_daily_failure_line(alert))
     if rule == "cancellation_surge" and alert.get("dimension") == "partner_telecom":
         count = (metrics.get("cancellations_by_channel") or {}).get("partner_telecom")
         if count is not None:
@@ -179,7 +188,7 @@ def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "
     value = render_value(alert.get("value"))
     baseline = render_value(alert.get("baseline_median"))
     difference = _signed_rate(alert.get("difference")) if is_rate else _signed_money(alert.get("difference")) if is_money else _signed_count(alert.get("difference"))
-    threshold = _rate(alert.get("threshold")) if is_rate else _money(alert.get("threshold")) if is_money else _count(alert.get("threshold"))
+    threshold = _signed_rate(alert.get("threshold")).lstrip("+") if is_rate else _money(alert.get("threshold")) if is_money else _count(alert.get("threshold"))
     baseline_count = alert.get("baseline_count")
     baseline_label = f"медиана {baseline} за {baseline_count} предыдущих таких же дней недели" if baseline_count else f"медиана {baseline} за предыдущие такие же дни недели"
     lines = [
@@ -188,6 +197,12 @@ def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "
         "", f"Сейчас: <b>{value}</b>", f"Обычно: {baseline_label}",
         f"Отклонение: <b>{difference}</b> · порог: {threshold}",
     ]
+    if is_rate and "daily_difference" in alert:
+        lines[-1] = f"К медиане: <b>{difference}</b> · порог: {threshold}"
+        lines.append(_daily_failure_line(alert))
+    if rule_key == "revenue_deviation" and "previous_day" in alert:
+        lines[4] = f"Днём ранее: {_money(alert['previous_day'])}"
+        lines.append(f"Медиана этого дня недели: {baseline}")
     details = str(alert.get("details", ""))
     if "канал partner_telecom:" in details:
         channel = details.split("канал partner_telecom:", 1)[1].split(" отмен", 1)[0].strip()

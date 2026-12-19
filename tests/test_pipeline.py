@@ -94,16 +94,22 @@ def test_replay_after_manual_delivery(monkeypatch, tmp_path):
     settings = replace(get_settings(), local_db_path=tmp_path / "demo.sqlite",
                        replay_start_date=date(2026, 8, 14), replay_end_date=date(2026, 8, 31))
     store = Storage(settings.local_db_path)
-    with store.transaction() as conn:
-        conn.execute("INSERT INTO replay_state VALUES (1, '2026-08-23')")
-        for day in (24, 25, 26):
-            d = f"2026-08-{day}"
-            conn.execute("INSERT INTO outbox VALUES (?, ?, 'summary', '{}', ?, NULL)",
-                         (f"summary:{d}", d, None if day == 25 else "sent"))
-    monkeypatch.setattr("prime.pipeline.process_report", lambda settings, day, **kw: (day, kw["send_telegram"]))
-    assert run_replay(settings) == (date(2026, 8, 25), True)
-    assert store.get_last_processed() == date(2026, 8, 23)
-    with store.transaction() as conn:
-        conn.execute("UPDATE outbox SET sent_at='sent' WHERE report_date='2026-08-25'")
-    assert run_replay(settings) == (date(2026, 8, 27), True)
-    assert run_replay(replace(settings, replay_end_date=date(2026, 8, 26)), send_telegram=False) is None
+    def save(day, **kwargs):
+        from datetime import timedelta
+        store.save_report(
+            report_date=day, event_date=day - timedelta(days=1), status="ok",
+            metrics={}, checks=[], alerts=[], factor={}, external={}, **kwargs,
+        )
+        return day
+
+    monkeypatch.setattr("prime.pipeline.process_report",
+                        lambda settings, day, send_telegram, **kw: save(day, **kw))
+    assert run_replay(settings, send_telegram=False) == date(2026, 8, 14)
+    save(date(2026, 8, 26), replay_checkpoint=True)
+    save(date(2025, 8, 9), manual_request=True)
+    assert store.get_last_processed() == date(2025, 8, 9)
+    assert run_replay(settings) == date(2025, 8, 10)
+    assert run_replay(settings) == date(2025, 8, 11)
+    assert store.get_report(date(2025, 8, 11))["event_date"] == "2025-08-10"
+    save(settings.replay_end_date, manual_request=True)
+    assert run_replay(settings, send_telegram=False) is None

@@ -7,6 +7,7 @@ Wants=network-online.target
 User=prime
 Group=prime
 WorkingDirectory=/home/prime/prime-monitor
+Environment=LOCAL_DB_PATH=data/prime_scheduled.sqlite
 ExecStart=/home/prime/prime-monitor/.venv/bin/python -m prime.subscriptions --state data/subscriptions.sqlite
 Restart=on-failure
 RestartSec=15

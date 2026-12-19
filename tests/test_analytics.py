@@ -226,8 +226,37 @@ def test_revenue_threshold_is_strict_and_independent():
         )]
 
     assert signals(80500) == signals(59500) == []
-    assert signals(80501) == signals(59499) == ["revenue_deviation"]
+    assert signals(80501) == signals(59499) == []
+    assert signals(81200) == signals(58800) == []
+    assert signals(81201) == signals(58799) == ["revenue_deviation"]
+    assert signals(81201, 0.20) == []
+    yesterday = daily.day == day - timedelta(days=1)
+    for previous in (91000, 110000, 0, float("nan")):
+        daily.loc[yesterday, "revenue"] = previous
+        assert signals(90000) == []
+    daily.loc[yesterday, "revenue"] = 70000
     assert signals(80501, 0.20) == []
     for week, value in enumerate([60000, 65000, 75000, 80000], 1):
         daily.loc[daily.day == day - timedelta(weeks=week), "revenue"] = value
     assert signals(84000) == []
+
+
+def test_failed_rate_requires_all_three_strict_limits():
+    start = date(2026, 1, 1)
+    day = start + timedelta(days=34)
+    daily = combine_daily(make_batches(start), start, day + timedelta(days=1))
+
+    def signals(previous, current, history=(0.03,) * 4):
+        for week, rate in enumerate(history, 1):
+            daily.loc[daily.day == day - timedelta(weeks=week), "failed_payment_rate"] = rate
+        daily.loc[daily.day == day - timedelta(days=1), "failed_payment_rate"] = previous
+        metrics = {"failed_payment_rate": current}
+        return detect_anomalies(daily, day, [], metrics, 6, 0.5)
+
+    assert signals(0.03, 0.04) == []  # Exactly one percentage point.
+    assert signals(0.02, 0.039) == []  # Exactly 30% above the median.
+    assert signals(0.02, 0.048, (0.027, 0.027, 0.033, 0.033)) == []  # Exactly six MAD.
+    assert signals(float("nan"), 0.05) == []
+    assert signals(0.07, 0.05) == []
+    assert signals(0.0, 0.041)[0]["rule_key"] == "failed_payment_rate"
+    assert signals(0.03, 0.041)[0]["daily_difference"] > 0.01

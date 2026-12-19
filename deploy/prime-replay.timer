@@ -4,7 +4,8 @@ Description=Ежедневный запуск replay для мониторинг
 [Timer]
 OnCalendar=*-*-* 09:00:00 Europe/Moscow
 Persistent=true
-RandomizedDelaySec=60
+AccuracySec=1s
+RandomizedDelaySec=0
 Unit=prime-replay.service
 
 [Install]
