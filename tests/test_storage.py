@@ -111,11 +111,14 @@ def test_manual_return_after_another_delivered_date(tmp_path, monkeypatch):
     request(23)
     assert flush() == 1
     request(23)
-    request(3, manual=False)
     assert flush() == 0
-    request(3)
+    request(2)
     assert flush() == 1
-    assert sent == ["2026-08-23", "2026-08-03"] * 2
+    request(3, manual=False)
+    assert flush() == 1
+    request(3)
+    assert flush() == 0
+    assert sent == ["2026-08-23", "2026-08-03", "2026-08-23", "2026-08-02", "2026-08-03"]
     with store.connect() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 2
-        assert conn.execute("SELECT COUNT(*) FROM outbox WHERE kind='summary'").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM outbox WHERE kind='summary'").fetchone()[0] == 3
