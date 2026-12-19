@@ -65,13 +65,25 @@ def _business_alerts(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return [a for a in payload.get("alerts", []) if a.get("rule_key") != "data_quality"]
 
 
+def _revenue_title(alert: dict[str, Any]) -> str:
+    baseline = alert.get("baseline_median")
+    value = alert.get("value")
+    if not baseline or value is None or value == baseline:
+        return "Изменилась выручка"
+    label = "Рост выручки" if value > baseline else "Падение выручки"
+    percent = f"{abs(value / baseline - 1) * 100:.2f}".replace(".", ",")
+    return f"{label} на {percent} % относительно медианы"
+
+
 def _anomaly_lines(alert: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
     rule = alert.get("rule_key")
     label, render = {
         "cancellation_surge": ("Массовые отмены подписок", _count),
-        "revenue_deviation": ("Необычное изменение выручки", _money),
+        "revenue_deviation": ("Изменилась выручка", _money),
         "failed_payment_rate": ("Выросла доля неуспешных платежей", _rate),
     }.get(rule, (str(alert.get("title", "Изменение показателя")), _count))
+    if rule == "revenue_deviation":
+        label = _revenue_title(alert)
     lines = [
         f"🔴 <b>{html.escape(label)}</b>",
         f"За день: <b>{render(alert.get('value'))}</b> · обычно: {render(alert.get('baseline_median'))}",
@@ -158,6 +170,8 @@ def format_alert(alert: dict[str, Any], report_date: str, dashboard_url: str = "
         "cancellation_surge": "Выросло число отмен",
         "failed_payment_rate": "Выросла доля неуспешных платежей",
     }.get(rule_key, alert.get("title", "Изменение показателя"))
+    if rule_key == "revenue_deviation":
+        title = _revenue_title(alert)
     metric = alert.get("metric")
     is_rate = metric == "failed_payment_rate"
     is_money = metric == "revenue"

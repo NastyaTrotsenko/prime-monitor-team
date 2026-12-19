@@ -208,3 +208,26 @@ def test_each_business_rule_can_trigger_independently():
         checks = quality_checks(daily, day, 0.5)
         metrics, _ = calculate_metrics(daily, day)
         assert [a["rule_key"] for a in detect_anomalies(daily, day, checks, metrics, 6, 0.5)] == [rule]
+
+
+def test_revenue_threshold_is_strict_and_independent():
+    start = date(2026, 1, 1)
+    day = start + timedelta(days=34)
+    batches = make_batches(start)
+    batches["subscriptions"].loc[34, "cancellations"] = 310
+    daily = combine_daily(batches, start, day + timedelta(days=1))
+
+    def signals(value, minimum=0.15):
+        daily.loc[daily.day == day, "revenue"] = value
+        checks = quality_checks(daily, day, 0.5)
+        metrics, _ = calculate_metrics(daily, day)
+        return [a["rule_key"] for a in detect_anomalies(
+            daily, day, checks, metrics, 6, 0.5, revenue_min_relative_change=minimum
+        )]
+
+    assert signals(80500) == signals(59500) == []
+    assert signals(80501) == signals(59499) == ["revenue_deviation"]
+    assert signals(80501, 0.20) == []
+    for week, value in enumerate([60000, 65000, 75000, 80000], 1):
+        daily.loc[daily.day == day - timedelta(weeks=week), "revenue"] = value
+    assert signals(84000) == []
