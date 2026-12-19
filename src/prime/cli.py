@@ -83,7 +83,7 @@ def main() -> None:
                 print(f"Файл отчёта сохранён: {args.output}")
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str) if args.json else format_console_report(payload))
         elif args.command == "replay":
-            current_date = Storage(settings.local_db_path).next_replay_date(settings.replay_start_date, settings.replay_end_date)
+            current_date = Storage(settings.local_db_path).next_replay_date(settings.replay_start_date)
             report = run_replay(settings, send_telegram=not args.no_telegram)
             if report is not None:
                 print(format_console_report(report))

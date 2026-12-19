@@ -8,6 +8,10 @@ Type=oneshot
 User=prime
 Group=prime
 WorkingDirectory=/home/prime/prime-monitor
+Environment=LOCAL_DB_PATH=data/prime_scheduled.sqlite
+Environment=REPLAY_START_DATE=2026-08-02
+Environment=REPLAY_END_DATE=2026-08-31
+Environment=REPORT_DIR=reports/scheduled
 ExecStart=/home/prime/prime-monitor/.venv/bin/prime replay
 UMask=0077
 NoNewPrivileges=true

@@ -659,6 +659,22 @@ def render_dashboard() -> None:
             column.metric(label, value)
             column.caption(caption)
 
+    history_rows = [
+        {
+            "Дата событий": day.strftime("%d.%m.%Y"),
+            "Тип": "Качество данных" if alert.get("rule_key") == "data_quality" else "Бизнес",
+            "Сигнал": alert.get("title", "Отклонение"),
+            "Пояснение": alert.get("details", ""),
+        }
+        for day in view["event_date"].sort_values(ascending=False)
+        for alert in report_by_event[day.date().isoformat()]["alerts"]
+    ]
+    with st.expander(f"История аномалий за выбранный период · {len(history_rows)}"):
+        if history_rows:
+            st.dataframe(pd.DataFrame(history_rows), width="stretch", hide_index=True)
+        else:
+            st.caption("За выбранный период сигналов нет.")
+
     alerts = selected["alerts"]
     if alerts:
         st.subheader("Сигналы системы")

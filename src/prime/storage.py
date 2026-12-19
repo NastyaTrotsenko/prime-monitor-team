@@ -132,17 +132,10 @@ class Storage:
             row = conn.execute("SELECT last_processed_date FROM replay_state WHERE singleton=1").fetchone()
         return date.fromisoformat(row[0]) if row else None
 
-    def next_replay_date(self, start: date, end: date) -> date:
-        """Skip only consecutive summaries already delivered by a manual report."""
+    def next_replay_date(self, start: date) -> date:
+        """Use the configured start only until the first report or replay."""
         last = self.get_last_processed()
-        day = max(start, last + timedelta(days=1)) if last else start
-        with self.connect() as conn:
-            while day <= end and conn.execute(
-                "SELECT 1 FROM outbox WHERE message_key=? AND sent_at IS NOT NULL",
-                (f"summary:{day.isoformat()}",),
-            ).fetchone():
-                day += timedelta(days=1)
-        return day
+        return last + timedelta(days=1) if last else start
 
     def save_report(
         self,
@@ -222,7 +215,7 @@ class Storage:
                 day = report_date.isoformat()
                 kind = "summary"
                 key = f"summary:{day}"
-                if manual_request and not replay_checkpoint and conn.execute(
+                if (manual_request or replay_checkpoint) and conn.execute(
                     "SELECT 1 FROM outbox WHERE message_key=? AND sent_at IS NOT NULL", (key,)
                 ).fetchone():
                     last = conn.execute(
@@ -233,7 +226,7 @@ class Storage:
                     if last["report_date"] != day and not conn.execute(
                         "SELECT 1 FROM outbox WHERE kind='manual_summary' AND report_date=? AND sent_at IS NULL", (day,)
                     ).fetchone():
-                        # Keep original delivery intact for replay and personal subscriptions.
+                        # Preserve the original delivery for personal subscriptions.
                         kind = "manual_summary"
                         key = f"manual_summary:{day}:{last['sent_at']}"
                     elif last["report_date"] == day:
@@ -242,7 +235,7 @@ class Storage:
                     "INSERT OR IGNORE INTO outbox(message_key, report_date, kind, body) VALUES (?, ?, ?, ?)",
                     (key, day, kind, json.dumps({"metrics": metrics, "status": status}, ensure_ascii=False)),
                 )
-            if replay_checkpoint:
+            if replay_checkpoint or (manual_request and queue_notifications):
                 conn.execute(
                     """INSERT INTO replay_state(singleton, last_processed_date) VALUES (1, ?)
                        ON CONFLICT(singleton) DO UPDATE SET last_processed_date=excluded.last_processed_date""",

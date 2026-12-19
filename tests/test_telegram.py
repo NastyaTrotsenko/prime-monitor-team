@@ -261,3 +261,25 @@ def test_revenue_notification_explains_deviation_and_followup():
     ), "2026-08-27")
     assert "Падение выручки на 15,61 % относительно медианы" in message
     assert "порог" in message and "средний платёж" in message
+
+
+def test_daily_revenue_uses_yesterday_in_both_messages():
+    alert = dict(rule_key="revenue_deviation", metric="revenue", previous_day=1560929,
+                 value=1810925, baseline_median=1574395.5, threshold=249748.64, difference=249996)
+    summary = format_summary(date(2026, 3, 2), {"alerts": [alert], "status": "ok", "metrics": {}})
+    notification = format_alert(alert, "2026-03-02")
+    for text in (summary, notification):
+        assert "Рост выручки на 16,02 % за сутки" in text
+        assert "Днём ранее: 1 560 929 ₽" in text
+    assert "1 574 396 ₽" in notification
+
+
+def test_failed_payment_notification_distinguishes_rate_and_points():
+    alert = dict(rule_key="failed_payment_rate", metric="failed_payment_rate",
+                 previous_day=0.0275, value=0.0441, daily_difference=0.0166,
+                 baseline_median=0.0319, difference=0.0122, threshold=0.00957)
+    message = format_alert(alert, "2025-08-08")
+    assert "порог: 0.96 п.п." in message
+    summary = format_summary(date(2025, 8, 8), {"status": "ok", "alerts": [alert]})
+    for text in [message, summary]:
+        assert "Днём ранее: 2.75% · за сутки: +1.66 п.п." in text

@@ -60,6 +60,8 @@ class Settings:
     http_retries: int
     database_schema: str = "prime"
     revenue_min_relative_change: float = 0.15
+    revenue_min_daily_change: float = 0.16
+    failed_rate_min_relative_change: float = 0.30
 
     @property
     def telegram_enabled(self) -> bool:
@@ -83,10 +85,12 @@ def get_settings() -> Settings:
         replay_start_date=_as_date("REPLAY_START_DATE", "2025-01-07"),
         replay_end_date=_as_date("REPLAY_END_DATE", "2026-08-31"),
         volume_drop_ratio=_as_float("VOLUME_DROP_RATIO", 0.50),
+        revenue_min_daily_change=_as_float("REVENUE_MIN_DAILY_CHANGE", 0.16),
         revenue_min_relative_change=_as_float("REVENUE_MIN_RELATIVE_CHANGE", 0.15),
         anomaly_mad_multiplier=_as_float("ANOMALY_MAD_MULTIPLIER", 6.0),
         anomaly_min_relative_change=_as_float("ANOMALY_MIN_RELATIVE_CHANGE", 0.50),
-        failed_rate_min_absolute_change=_as_float("FAILED_RATE_MIN_ABSOLUTE_CHANGE", 0.03),
+        failed_rate_min_absolute_change=_as_float("FAILED_RATE_MIN_ABSOLUTE_CHANGE", 0.01),
+        failed_rate_min_relative_change=_as_float("FAILED_RATE_MIN_RELATIVE_CHANGE", 0.30),
         alert_close_after_days=_as_int("ALERT_CLOSE_AFTER_DAYS", 2),
         http_timeout_seconds=_as_float("HTTP_TIMEOUT_SECONDS", 10.0),
         http_retries=_as_int("HTTP_RETRIES", 3),
@@ -105,10 +109,14 @@ def get_settings() -> Settings:
         raise ValueError("VOLUME_DROP_RATIO должен быть между 0 и 1")
     if settings.anomaly_mad_multiplier < 0 or settings.anomaly_min_relative_change < 0:
         raise ValueError("Пороги аномалий не могут быть отрицательными")
+    if not 0 <= settings.revenue_min_daily_change <= 1:
+        raise ValueError("REVENUE_MIN_DAILY_CHANGE должен быть от 0 до 1")
     if not 0 <= settings.revenue_min_relative_change <= 1:
         raise ValueError("REVENUE_MIN_RELATIVE_CHANGE должен быть от 0 до 1")
-    if settings.failed_rate_min_absolute_change < 0:
-        raise ValueError("FAILED_RATE_MIN_ABSOLUTE_CHANGE не может быть отрицательным")
+    if not 0 <= settings.failed_rate_min_absolute_change <= 1:
+        raise ValueError("FAILED_RATE_MIN_ABSOLUTE_CHANGE должен быть от 0 до 1")
+    if not 0 <= settings.failed_rate_min_relative_change < float("inf"):
+        raise ValueError("FAILED_RATE_MIN_RELATIVE_CHANGE должен быть конечным и неотрицательным")
     if settings.http_timeout_seconds <= 0 or settings.http_retries < 1:
         raise ValueError("HTTP_TIMEOUT_SECONDS должен быть положительным, HTTP_RETRIES — не меньше 1")
     if settings.alert_close_after_days < 1:

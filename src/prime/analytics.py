@@ -300,15 +300,17 @@ def detect_anomalies(
     metrics: dict[str, Any],
     mad_multiplier: float,
     min_relative_change: float,
-    failed_rate_min_absolute_change: float = 0.03,
+    failed_rate_min_absolute_change: float = 0.01,
     revenue_min_relative_change: float = 0.15,
+    revenue_min_daily_change: float = 0.16,
+    failed_rate_min_relative_change: float = 0.30,
 ) -> list[dict[str, Any]]:
     if any(not check["passed"] and check["severity"] == "error" for check in checks):
         return []
     row = daily.loc[daily["day"] == event_day].iloc[0]
     rules = [
         ("cancellation_surge", "cancellations", "Число отмен подписок резко выросло", row["cancellations"]),
-        ("revenue_deviation", "revenue", "Выручка отклонилась от уровня этого дня недели", row["revenue"]),
+        ("revenue_deviation", "revenue", "Резкое изменение выручки за сутки", row["revenue"]),
         ("failed_payment_rate", "failed_payment_rate", "Выросла доля неуспешных платежей", metrics["failed_payment_rate"]),
     ]
     alerts: list[dict[str, Any]] = []
@@ -325,14 +327,55 @@ def detect_anomalies(
         deviations = [abs(x - center) for x in baseline]
         mad = median(deviations) if deviations else 0.0
         relative = revenue_min_relative_change if field == "revenue" else min_relative_change
-        floor = max(center * relative, 1e-9)
         if field == "failed_payment_rate":
-            floor = max(floor, failed_rate_min_absolute_change)
+            relative = failed_rate_min_relative_change
+        floor = max(center * relative, 1e-9)
         band = max(mad_multiplier * mad, floor)
         difference = value - center
         is_one_sided_increase = field in {"cancellations", "failed_payment_rate"}
         exceeds_band = difference > band if is_one_sided_increase else abs(difference) > band
         if not exceeds_band:
+            continue
+        if field == "failed_payment_rate":
+            previous = daily.loc[daily["day"] == event_day - timedelta(days=1), field]
+            prior = _safe_number(previous.iloc[0]) if not previous.empty else None
+            if prior is None or isclose(difference, band, abs_tol=1e-12):
+                continue
+            delta = value - prior
+            if delta <= failed_rate_min_absolute_change or isclose(delta, failed_rate_min_absolute_change, abs_tol=1e-12):
+                continue
+            alerts.append({
+                "rule_key": rule_key, "dimension": "all", "title": title,
+                "metric": field, "value": value, "previous_day": prior,
+                "daily_difference": delta, "daily_threshold": failed_rate_min_absolute_change,
+                "baseline_median": center, "difference": difference, "threshold": band,
+                "baseline_mad": mad, "baseline_count": len(baseline),
+                "details": (
+                    f"Доля отказов выросла с {prior:.2%} до {value:.2%} за сутки "
+                    f"({delta * 100:+.2f} п.п.), к медиане {center:.2%} рост {difference / center:.2%}"
+                ),
+            })
+            continue
+        if field == "revenue":
+            # A persistent shift or a return to the usual level is not a new daily shock.
+            previous = daily.loc[daily["day"] == event_day - timedelta(days=1), "revenue"]
+            prior = _safe_number(previous.iloc[0]) if not previous.empty else None
+            if prior is None or prior <= 0 or metrics.get("revenue_previous_day", prior) is None:
+                continue
+            delta = value - prior
+            daily_limit = prior * revenue_min_daily_change
+            if abs(delta) <= daily_limit or delta * difference <= 0:
+                continue
+            alerts.append({
+                "rule_key": rule_key, "dimension": "all", "title": title,
+                "metric": field, "value": value, "previous_day": prior,
+                "difference": delta, "threshold": daily_limit, "baseline_median": center,
+                "baseline_mad": mad, "baseline_count": len(baseline), "weekday_threshold": band,
+                "details": (
+                    f"За сутки {delta / prior:+.2%} (порог {revenue_min_daily_change:.2%}), "
+                    f"к медиане этого дня недели {difference / center:+.2%}"
+                ),
+            })
             continue
         dimension = "partner_telecom" if rule_key == "cancellation_surge" and float(row["partner_telecom_cancellations"] or 0) >= value * 0.5 else "all"
         channel_context = (

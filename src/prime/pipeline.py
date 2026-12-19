@@ -85,7 +85,9 @@ def _build_report(
         daily, event_date, checks, metrics,
         settings.anomaly_mad_multiplier, settings.anomaly_min_relative_change,
         settings.failed_rate_min_absolute_change,
+        failed_rate_min_relative_change=settings.failed_rate_min_relative_change,
         revenue_min_relative_change=settings.revenue_min_relative_change,
+        revenue_min_daily_change=settings.revenue_min_daily_change,
     )
     failed_checks = [check for check in checks if not check["passed"] and check["severity"] == "error"]
     if failed_checks:
@@ -224,7 +226,7 @@ def process_report(
 
 def run_replay(settings: Settings, send_telegram: bool = True) -> dict[str, Any] | None:
     storage = Storage(settings.local_db_path)
-    next_date = storage.next_replay_date(settings.replay_start_date, settings.replay_end_date)
+    next_date = storage.next_replay_date(settings.replay_start_date)
     if next_date > settings.replay_end_date:
         logger.info("replay: история обработана до %s; новых дат нет", settings.replay_end_date)
         # Retry any pending notifications left by a previous network failure.
