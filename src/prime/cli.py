@@ -76,6 +76,7 @@ def main() -> None:
                 send_telegram=not args.no_telegram and not args.cached,
                 queue_notifications=not args.no_telegram and not args.cached,
                 offline=args.cached,
+                manual_request=True,
             )
             if args.output:
                 _write_report_file(payload, args.output)

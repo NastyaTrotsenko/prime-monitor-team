@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def _json_default(value: Any) -> Any:
@@ -156,6 +159,7 @@ class Storage:
         close_after_days: int = 2,
         manage_incidents: bool = True,
         queue_notifications: bool = True,
+        manual_request: bool = False,
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self.transaction() as conn:
@@ -215,9 +219,28 @@ class Storage:
                             conn.execute("UPDATE incidents SET closed_on=? WHERE id=?", (event_date.isoformat(), row["id"]))
 
             if queue_notifications:
+                day = report_date.isoformat()
+                kind = "summary"
+                key = f"summary:{day}"
+                if manual_request and not replay_checkpoint and conn.execute(
+                    "SELECT 1 FROM outbox WHERE message_key=? AND sent_at IS NOT NULL", (key,)
+                ).fetchone():
+                    last = conn.execute(
+                        """SELECT report_date, sent_at FROM outbox
+                           WHERE kind IN ('summary', 'manual_summary') AND sent_at IS NOT NULL
+                           ORDER BY sent_at DESC, rowid DESC LIMIT 1"""
+                    ).fetchone()
+                    if last["report_date"] != day and not conn.execute(
+                        "SELECT 1 FROM outbox WHERE kind='manual_summary' AND report_date=? AND sent_at IS NULL", (day,)
+                    ).fetchone():
+                        # Keep original delivery intact for replay and personal subscriptions.
+                        kind = "manual_summary"
+                        key = f"manual_summary:{day}:{last['sent_at']}"
+                    elif last["report_date"] == day:
+                        logger.info("Telegram: последняя отправленная сводка уже за %s, повтор пропущен", day)
                 conn.execute(
-                    "INSERT OR IGNORE INTO outbox(message_key, report_date, kind, body) VALUES (?, ?, 'summary', ?)",
-                    (f"summary:{report_date.isoformat()}", report_date.isoformat(), json.dumps({"metrics": metrics, "status": status}, ensure_ascii=False)),
+                    "INSERT OR IGNORE INTO outbox(message_key, report_date, kind, body) VALUES (?, ?, ?, ?)",
+                    (key, day, kind, json.dumps({"metrics": metrics, "status": status}, ensure_ascii=False)),
                 )
             if replay_checkpoint:
                 conn.execute(
