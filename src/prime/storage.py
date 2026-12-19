@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -128,6 +128,18 @@ class Storage:
         with self.connect() as conn:
             row = conn.execute("SELECT last_processed_date FROM replay_state WHERE singleton=1").fetchone()
         return date.fromisoformat(row[0]) if row else None
+
+    def next_replay_date(self, start: date, end: date) -> date:
+        """Skip only consecutive summaries already delivered by a manual report."""
+        last = self.get_last_processed()
+        day = max(start, last + timedelta(days=1)) if last else start
+        with self.connect() as conn:
+            while day <= end and conn.execute(
+                "SELECT 1 FROM outbox WHERE message_key=? AND sent_at IS NOT NULL",
+                (f"summary:{day.isoformat()}",),
+            ).fetchone():
+                day += timedelta(days=1)
+        return day
 
     def save_report(
         self,

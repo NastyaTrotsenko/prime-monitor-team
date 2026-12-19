@@ -82,3 +82,28 @@ def test_silent_replay_never_queues_later_delivery(monkeypatch, tmp_path):
     result = run_replay(settings, send_telegram=False)
     assert result["queue_notifications"] is False
     assert result["replay_checkpoint"] is True
+
+
+def test_replay_after_manual_delivery(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from datetime import date
+    from prime.config import get_settings
+    from prime.pipeline import run_replay
+    from prime.storage import Storage
+
+    settings = replace(get_settings(), local_db_path=tmp_path / "demo.sqlite",
+                       replay_start_date=date(2026, 8, 14), replay_end_date=date(2026, 8, 31))
+    store = Storage(settings.local_db_path)
+    with store.transaction() as conn:
+        conn.execute("INSERT INTO replay_state VALUES (1, '2026-08-23')")
+        for day in (24, 25, 26):
+            d = f"2026-08-{day}"
+            conn.execute("INSERT INTO outbox VALUES (?, ?, 'summary', '{}', ?, NULL)",
+                         (f"summary:{d}", d, None if day == 25 else "sent"))
+    monkeypatch.setattr("prime.pipeline.process_report", lambda settings, day, **kw: (day, kw["send_telegram"]))
+    assert run_replay(settings) == (date(2026, 8, 25), True)
+    assert store.get_last_processed() == date(2026, 8, 23)
+    with store.transaction() as conn:
+        conn.execute("UPDATE outbox SET sent_at='sent' WHERE report_date='2026-08-25'")
+    assert run_replay(settings) == (date(2026, 8, 27), True)
+    assert run_replay(replace(settings, replay_end_date=date(2026, 8, 26)), send_telegram=False) is None

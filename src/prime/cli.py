@@ -4,7 +4,7 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 from prime.config import get_settings
@@ -82,11 +82,12 @@ def main() -> None:
                 print(f"Файл отчёта сохранён: {args.output}")
             print(json.dumps(payload, ensure_ascii=False, indent=2, default=str) if args.json else format_console_report(payload))
         elif args.command == "replay":
-            last = Storage(settings.local_db_path).get_last_processed()
-            current_date = max(settings.replay_start_date, last + timedelta(days=1) if last else settings.replay_start_date)
+            current_date = Storage(settings.local_db_path).next_replay_date(settings.replay_start_date, settings.replay_end_date)
             report = run_replay(settings, send_telegram=not args.no_telegram)
             if report is not None:
                 print(format_console_report(report))
+            else:
+                print("До конца учебной истории новых дат нет.")
         elif args.command == "backfill":
             current_date = args.start
             result = run_backfill(settings, args.start, args.end)

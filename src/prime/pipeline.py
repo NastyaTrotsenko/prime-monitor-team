@@ -221,8 +221,7 @@ def process_report(
 
 def run_replay(settings: Settings, send_telegram: bool = True) -> dict[str, Any] | None:
     storage = Storage(settings.local_db_path)
-    last = storage.get_last_processed()
-    next_date = max(settings.replay_start_date, last + timedelta(days=1) if last else settings.replay_start_date)
+    next_date = storage.next_replay_date(settings.replay_start_date, settings.replay_end_date)
     if next_date > settings.replay_end_date:
         logger.info("replay: история обработана до %s; новых дат нет", settings.replay_end_date)
         # Retry any pending notifications left by a previous network failure.
