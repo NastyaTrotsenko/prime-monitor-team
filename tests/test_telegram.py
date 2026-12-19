@@ -224,3 +224,22 @@ def test_revenue_chart_masks_bad_point_but_keeps_real_zero(tmp_path):
     hidden = draw(0, (day.isoformat(),))
     assert hidden == draw(250, (day.isoformat(),))
     assert hidden != draw(0, ())
+
+
+def test_summary_highlights_all_rules_but_quality_vetoes_them():
+    payload = {
+        "status": "ok", "event_date": "2026-08-23",
+        "metrics": {"cancellations_by_channel": {"partner_telecom": 13720}},
+        "alerts": [
+            dict(rule_key="cancellation_surge", value=14230, baseline_median=252, dimension="partner_telecom"),
+            dict(rule_key="failed_payment_rate", value=0.2, baseline_median=0.03),
+            dict(rule_key="revenue_deviation", value=4000000, baseline_median=2000000),
+        ],
+    }
+    text = format_summary(date(2026, 8, 24), payload)
+    assert text.startswith("🚨 <b>АНОМАЛИЯ")
+    assert "14 230" in text and "252" in text and "13 720" in text
+    assert "20.00%" in text and "4 000 000 ₽" in text
+    assert text.index("Массовые отмены") < text.index("Выручка и платежи")
+    payload["status"] = "data_quality_error"
+    assert "АНОМАЛИЯ" not in format_summary(date(2026, 8, 24), payload)

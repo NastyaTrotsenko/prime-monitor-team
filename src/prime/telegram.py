@@ -59,6 +59,30 @@ def _quality_lines(alert: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _business_alerts(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    if payload.get("status") != "ok":
+        return []
+    return [a for a in payload.get("alerts", []) if a.get("rule_key") != "data_quality"]
+
+
+def _anomaly_lines(alert: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
+    rule = alert.get("rule_key")
+    label, render = {
+        "cancellation_surge": ("Массовые отмены подписок", _count),
+        "revenue_deviation": ("Необычное изменение выручки", _money),
+        "failed_payment_rate": ("Выросла доля неуспешных платежей", _rate),
+    }.get(rule, (str(alert.get("title", "Изменение показателя")), _count))
+    lines = [
+        f"🔴 <b>{html.escape(label)}</b>",
+        f"За день: <b>{render(alert.get('value'))}</b> · обычно: {render(alert.get('baseline_median'))}",
+    ]
+    if rule == "cancellation_surge" and alert.get("dimension") == "partner_telecom":
+        count = (metrics.get("cancellations_by_channel") or {}).get("partner_telecom")
+        if count is not None:
+            lines.append(f"Из них через partner_telecom: <b>{_integer(count)}</b>")
+    return lines
+
+
 def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: str = "") -> str:
     metrics = payload.get("metrics", {})
     external = payload.get("external", {})
@@ -70,11 +94,14 @@ def format_summary(report_date: date, payload: dict[str, Any], dashboard_url: st
     prior = metrics.get("average_payment_previous_day")
     if average is not None and prior is not None:
         average_label += f" (днём ранее {_number(prior, 2)} ₽)"
+    alerts = _business_alerts(payload)
     lines = [
-        "📊 <b>ПРАЙМ · дневной отчёт</b>",
+        "🚨 <b>АНОМАЛИЯ · ПРАЙМ</b>" if alerts else "📊 <b>ПРАЙМ · дневной отчёт</b>",
         f"🗓 События: <b>{event_date:%d.%m.%Y} МСК</b>" if event_date else "🗓 События: <b>дата не указана</b>",
         f"🧾 Отчёт: {report_date:%d.%m.%Y}",
     ]
+    for alert in alerts:
+        lines.extend(["", *_anomaly_lines(alert, metrics)])
     if quality_issue:
         lines.extend(["", "⚠️ <b>Проверка данных не пройдена</b>"])
         for alert in payload.get("alerts", []):
@@ -289,7 +316,8 @@ def summary_parts(
             report = {**report, "metrics": metrics}
     yield format_summary(report_date, report, dashboard_url), None
     gaps = tuple(report["metrics"].get("revenue_gaps", []))
-    yield f"📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day, gaps)
+    marker = "🚨 <b>В отчёте есть аномалия</b>\n" if _business_alerts(report) else ""
+    yield f"{marker}📈 <b>Выручка за 14 дней</b> · до {event_day:%d.%m.%Y}", revenue_trend_png(storage, event_day, gaps)
     factor = report.get("factor", {})
     if factor.get("reliable") and factor.get("components"):
         largest = max(factor["components"], key=lambda part: abs(part["impact"]))
@@ -299,7 +327,7 @@ def summary_parts(
             f"Самый большой вклад по модулю — {html.escape(largest['factor'].lower())} "
             f"({_signed_money(largest['impact'])})."
         )
-        yield caption, factor_waterfall_png(factor)
+        yield marker + caption, factor_waterfall_png(factor)
 
 
 def flush_outbox(
