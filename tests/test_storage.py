@@ -80,3 +80,42 @@ def test_failed_transaction_rolls_back_all_writes(tmp_path):
             raise RuntimeError("simulated failure during day processing")
     with storage.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM source_daily").fetchone()[0] == 0
+
+
+def test_manual_return_after_another_delivered_date(tmp_path, monkeypatch):
+    from prime import telegram
+
+    store = Storage(tmp_path / "demo.sqlite")
+    sent = []
+    monkeypatch.setattr(telegram, "summary_parts", lambda store, day, *args: [(str(day), None)])
+    monkeypatch.setattr(telegram.TelegramClient, "send", lambda self, text: sent.append(text))
+
+    def request(day, manual=True, notify=True):
+        store.save_report(
+            report_date=date(2026, 8, day), event_date=date(2026, 8, day - 1),
+            status="ok", metrics={}, checks=[], alerts=[], factor={}, external={},
+            manual_request=manual, queue_notifications=notify, replay_checkpoint=not manual,
+        )
+
+    def flush():
+        return telegram.flush_outbox(store, "test", "test")
+
+    request(23)
+    assert flush() == 1
+    request(3, notify=False)
+    request(23)
+    assert flush() == 0
+    request(3)
+    assert flush() == 1
+    request(23)
+    request(23)
+    assert flush() == 1
+    request(23)
+    request(3, manual=False)
+    assert flush() == 0
+    request(3)
+    assert flush() == 1
+    assert sent == ["2026-08-23", "2026-08-03"] * 2
+    with store.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM outbox WHERE kind='summary'").fetchone()[0] == 2

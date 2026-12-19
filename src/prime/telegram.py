@@ -318,7 +318,7 @@ def flush_outbox(
             if report is None:
                 logger.error("В очереди Telegram нет сохранённого отчёта: %s", report_date)
                 continue
-            if message["kind"] == "summary":
+            if message["kind"] in ("summary", "manual_summary"):
                 for text, image in summary_parts(storage, report_date, report, dashboard_url):
                     if image is None:
                         client.send(text)
