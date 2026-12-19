@@ -85,6 +85,7 @@ def _build_report(
         daily, event_date, checks, metrics,
         settings.anomaly_mad_multiplier, settings.anomaly_min_relative_change,
         settings.failed_rate_min_absolute_change,
+        revenue_min_relative_change=settings.revenue_min_relative_change,
     )
     failed_checks = [check for check in checks if not check["passed"] and check["severity"] == "error"]
     if failed_checks:

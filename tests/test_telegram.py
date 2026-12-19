@@ -243,3 +243,21 @@ def test_summary_highlights_all_rules_but_quality_vetoes_them():
     assert text.index("Массовые отмены") < text.index("Выручка и платежи")
     payload["status"] = "data_quality_error"
     assert "АНОМАЛИЯ" not in format_summary(date(2026, 8, 24), payload)
+
+
+def test_revenue_alert_uses_weekday_median_for_direction():
+    for value, label in [(120, "Рост выручки"), (80, "Падение выручки")]:
+        result = format_summary(date(2026, 8, 27), {
+            "status": "ok", "metrics": {"revenue": value, "revenue_previous_day": value},
+            "alerts": [dict(rule_key="revenue_deviation", baseline_median=100, value=value)],
+        })
+        assert f"{label} на 20,00 % относительно медианы" in result
+
+
+def test_revenue_notification_explains_deviation_and_followup():
+    message = format_alert(dict(
+        rule_key="revenue_deviation", metric="revenue", value=1766977,
+        baseline_median=2093725.5, threshold=314058.825, difference=-326748.5,
+    ), "2026-08-27")
+    assert "Падение выручки на 15,61 % относительно медианы" in message
+    assert "порог" in message and "средний платёж" in message

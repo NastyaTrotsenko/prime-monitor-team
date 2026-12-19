@@ -301,6 +301,7 @@ def detect_anomalies(
     mad_multiplier: float,
     min_relative_change: float,
     failed_rate_min_absolute_change: float = 0.03,
+    revenue_min_relative_change: float = 0.15,
 ) -> list[dict[str, Any]]:
     if any(not check["passed"] and check["severity"] == "error" for check in checks):
         return []
@@ -323,11 +324,10 @@ def detect_anomalies(
             continue
         deviations = [abs(x - center) for x in baseline]
         mad = median(deviations) if deviations else 0.0
-        floor = (
-            max(failed_rate_min_absolute_change, abs(center) * min_relative_change)
-            if field == "failed_payment_rate"
-            else max(abs(center) * min_relative_change, 1e-9)
-        )
+        relative = revenue_min_relative_change if field == "revenue" else min_relative_change
+        floor = max(center * relative, 1e-9)
+        if field == "failed_payment_rate":
+            floor = max(floor, failed_rate_min_absolute_change)
         band = max(mad_multiplier * mad, floor)
         difference = value - center
         is_one_sided_increase = field in {"cancellations", "failed_payment_rate"}
